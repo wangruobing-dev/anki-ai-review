@@ -1,0 +1,13 @@
+.venv*/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+dist/
+build/
+*.ankiaddon
+.env
+.env.*
+*.log
+ai_review/user_files/
+ai_review/meta.json
+ai_review/config.user.json

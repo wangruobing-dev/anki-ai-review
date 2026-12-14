@@ -1,0 +1,7 @@
+{
+  "name": "AI Review",
+  "package": "ai_review",
+  "description": "AI-assisted answer review for Anki",
+  "human_version": "1.0.1",
+  "min_point_version": 260801
+}

@@ -1,0 +1,20 @@
+{
+  "enabled": true,
+  "language": "auto",
+  "reply_language": "zh-CN",
+  "expanded": true,
+  "shortcut": "Ctrl+Enter",
+  "provider": "OpenAI Compatible",
+  "base_url": "",
+  "api_key": "",
+  "model": "",
+  "temperature": 0.2,
+  "max_tokens": 1024,
+  "timeout": 60,
+  "prompt": "",
+  "strictness": "normal",
+  "show_explanation": true,
+  "show_missing": true,
+  "debug": false,
+  "field_mappings": {}
+}

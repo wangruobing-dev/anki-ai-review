@@ -1,0 +1,16 @@
+# AI Review settings
+
+AI Review stores these options in Anki's local add-on configuration. The API key stays on this computer and is sent only to the service configured by the user when they request a grade or test the connection.
+
+- `enabled`: show and enable the review panel.
+- `language`: `auto`, `zh-CN`, or `en-US` for the interface. `auto` follows Anki's current language.
+- `reply_language`: language requested for the AI's explanation.
+- `expanded`: initial panel state.
+- `shortcut`: submit shortcut (`Ctrl+Enter`).
+- `provider`, `base_url`, `api_key`, `model`: service label and OpenAI-compatible endpoint settings; the provider label does not select a different protocol.
+- `temperature`, `max_tokens`, `timeout`: request limits.
+- `prompt`: optional custom grading instructions. Empty uses `prompts/grading.txt`.
+- `strictness`: `normal`, `strict`, or `lenient`.
+- `show_explanation`, `show_missing`: control which explanation fields are shown.
+- `debug`: enable in-memory diagnostic event logging. The Advanced settings can display and clear these events; they are not persisted across Anki restarts.
+- `field_mappings`: optional standard-note-type answer/context field overrides. Each key is a note type name and each value has one `answer` field name plus a list of `context` field names. An empty object uses automatic answer detection. Cloze note types are excluded and their native cloze targets take priority.

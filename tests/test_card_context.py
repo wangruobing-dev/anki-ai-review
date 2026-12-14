@@ -1,0 +1,329 @@
+import pytest
+
+from ai_review.adapters.card_context import extract_card_context
+
+
+@pytest.fixture
+def collection(tmp_path):
+    pytest.importorskip("anki")
+    from anki.collection import Collection
+
+    col = Collection(str(tmp_path / "test.anki2"))
+    try:
+        yield col
+    finally:
+        col.close()
+
+
+def add_cards(col, notetype, fields):
+    from anki.decks import DeckId
+
+    note = col.new_note(notetype)
+    for name, value in fields.items():
+        note[name] = value
+    col.add_note(note, DeckId(1))
+    return {card.ord: card for card in note.cards()}
+
+
+def custom_notetype(col, front, back, field_names, *, cloze=False, css=""):
+    models = col.models
+    model = models.new("AI Review test")
+    model["type"] = int(cloze)
+    model["css"] = css
+    for name in field_names:
+        models.add_field(model, models.new_field(name))
+    template = models.new_template("On review")
+    template["qfmt"] = front
+    template["afmt"] = back
+    models.add_template(model, template)
+    models.add(model)
+    return model
+
+
+def test_t01_basic(collection):
+    cards = add_cards(collection, collection.models.by_name("Basic"), {
+        "Front": "<b>Largest moon of Saturn?</b>",
+        "Back": "Titan",
+    })
+    card = cards[0]
+    context = extract_card_context(card)
+    assert (context.card_id, context.note_id, context.ord) == (card.id, card.nid, 0)
+    assert context.note_type == "Basic"
+    assert context.template == card.template()["name"]
+    assert context.question == "Largest moon of Saturn?"
+    assert context.targets == ("Titan",)
+    assert context.supported
+
+
+def test_t02_reversed(collection):
+    cards = add_cards(collection, collection.models.by_name("Basic (and reversed card)"), {
+        "Front": "Mercure",
+        "Back": "Mercury",
+    })
+    forward = extract_card_context(cards[0])
+    reverse = extract_card_context(cards[1])
+    assert (forward.question, forward.targets) == ("Mercure", ("Mercury",))
+    assert (reverse.question, reverse.targets) == ("Mercury", ("Mercure",))
+
+
+def test_basic_type_uses_named_answer_field(collection):
+    model = custom_notetype(
+        collection, "{{Cue}} <div>{{type:Response}}</div>",
+        "{{FrontSide}}<hr id=answer>{{Aside}} {{type:Response}}", ("Cue", "Response", "Aside"),
+    )
+    card = add_cards(collection, model, {
+        "Cue": "Largest planet?", "Response": "Jupiter", "Aside": "Largest by mass",
+    })[0]
+    context = extract_card_context(card)
+    assert context.question == "Largest planet?"
+    assert context.targets == ("Jupiter",)
+
+
+def test_t03_single_cloze(collection):
+    card = add_cards(collection, collection.models.by_name("Cloze"), {
+        "Text": "Saturn's largest moon is {{c1::<b>Titan</b>}}.",
+        "Back Extra": "Titan has an atmosphere",
+    })[0]
+    context = extract_card_context(card)
+    assert context.question == "Saturn's largest moon is [...]."
+    assert context.targets == ("Titan",)
+    assert "atmosphere" not in context.targets[0]
+
+
+def test_t04_t05_c2_same_number_and_other_numbers(collection):
+    cards = add_cards(collection, collection.models.by_name("Cloze"), {
+        "Text": "四川 {{c1::川或蜀}}，{{c1::成都}}；湖南 {{c2::湘}}，{{c2::长沙}}；广东 {{c3::粤}}，{{c3::广州}}",
+    })
+    c2 = extract_card_context(cards[1])
+    assert c2.targets == ("湘", "长沙")
+    assert all(text in c2.context for text in ("川或蜀", "成都", "粤", "广州"))
+    assert c2.question.count("[...]") == 2
+    assert extract_card_context(cards[0]).targets == ("川或蜀", "成都")
+    assert extract_card_context(cards[2]).targets == ("粤", "广州")
+
+
+def test_t06_c17_with_other_and_shared_ordinals(collection):
+    cards = add_cards(collection, collection.models.by_name("Cloze"), {
+        "Text": "{{c1::first}} {{c16::previous}} {{c17::text, with comma}} {{c16,17::shared}}",
+    })
+    c17 = extract_card_context(cards[16])
+    assert c17.ord == 16
+    assert c17.targets == ("text, with comma", "shared")
+
+
+def test_t07_nested_cloze_keeps_other_ordinal_out_of_target(collection):
+    cards = add_cards(collection, collection.models.by_name("Cloze"), {
+        "Text": "Region: {{c1::Greater {{c2::London::city}}::area}}",
+    })
+    outer = extract_card_context(cards[0])
+    inner = extract_card_context(cards[1])
+    assert outer.question == "Region: [area]"
+    assert outer.targets == ("Greater […]",)
+    assert outer.context == "London"
+    assert inner.question == "Region: Greater [city]"
+    assert inner.targets == ("London",)
+
+
+def test_t07_nested_same_ordinal_keeps_each_answer(collection):
+    cards = add_cards(collection, collection.models.by_name("Cloze"), {
+        "Text": "Region: {{c1::Greater {{c1::London::city}}::area}}",
+    })
+    context = extract_card_context(cards[0])
+    assert context.question == "Region: [area]"
+    assert context.targets == ("Greater […]", "London")
+
+
+def test_t08_colored_template_only_uses_rendered_cloze_fields(collection):
+    model = custom_notetype(
+        collection,
+        '<span class="red">{{cloze:Tested}}</span><span class="blue">{{Label}}</span>',
+        '{{cloze:Tested}}<i>{{Unused}}</i>',
+        ("Tested", "Label", "Unused"),
+        cloze=True,
+        css=".red {color:red} .blue {color:blue}",
+    )
+    card = add_cards(collection, model, {
+        "Label": "Reference", "Tested": "{{c2::current}} vs {{c1::other}}",
+        "Unused": "{{c2::never shown on the front}}",
+    })[1]
+    context = extract_card_context(card)
+    assert context.targets == ("current",)
+    assert context.context == "other"
+    assert "Reference" in context.question
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_t09_choice_template_requires_explicit_answer_for_javascript(collection, explicit):
+    back = '<div data-ai-review-answer>{{Key}}</div>' if explicit else "{{Key}}"
+    model = custom_notetype(
+        collection,
+        '{{Cue}} <button>Earth</button> <button>Mars</button><script>setupQuiz()</script>',
+        back,
+        ("Cue", "Key"),
+    )
+    card = add_cards(collection, model, {"Cue": "Which is the red planet?", "Key": "Mars"})[0]
+    context = extract_card_context(card)
+    assert context.supported == explicit
+    assert "setupQuiz" not in context.question
+    assert context.targets == (("Mars",) if explicit else ())
+    assert context.reason == ("" if explicit else "ambiguous_answer")
+
+
+def test_requires_clear_single_answer_in_multifield_back(collection):
+    model = custom_notetype(
+        collection, "{{Cue}}", "{{FrontSide}}<div><hr id=answer>{{Primary}}{{Extra}}</div>",
+        ("Cue", "Primary", "Extra"),
+    )
+    card = add_cards(collection, model, {"Cue": "Question", "Primary": "Answer", "Extra": "Aside"})[0]
+    assert not extract_card_context(card).supported
+
+
+def test_textless_media_question_falls_back(collection):
+    card = add_cards(collection, collection.models.by_name("Basic"), {
+        "Front": '<img src="fake.png">', "Back": "Identify the item",
+    })[0]
+    context = extract_card_context(card)
+    assert context.targets == ()
+    assert context.reason == "media_required"
+
+
+def test_native_type_cloze_preserves_multiple_answers_and_internal_commas(collection):
+    model = custom_notetype(
+        collection, 'Name both: {{type:cloze:Recall}}',
+        '{{cloze:Recall}}<br>{{type:cloze:Recall}}', ("Recall",), cloze=True,
+    )
+    card = add_cards(collection, model, {
+        "Recall": "{{c2::one, with comma}} {{c1::other}} {{c2::second}}",
+    })[1]
+    context = extract_card_context(card)
+    assert context.targets == ("one, with comma", "second")
+    assert context.question == "Name both:"
+
+
+def test_complex_back_ignores_empty_optional_fields_and_obsidian_link(collection):
+    model = custom_notetype(
+        collection,
+        "{{#Heading}}<h2>{{Heading}}</h2>{{/Heading}}<p>{{Cue}}</p>",
+        "{{FrontSide}}{{#Key}}<div><section><p>{{Key}}</p></section></div>{{/Key}}"
+        "{{#Note}}<div><b>Reference</b>{{Note}}</div>{{/Note}}"
+        "{{#Example}}<div>{{hint:Example}}</div>{{/Example}}"
+        '{{#Source}}<a href="{{Source}}">\u8fd4\u56de Obsidian \u539f\u6587</a>{{/Source}}',
+        ("Heading", "Cue", "Key", "Note", "Example", "Source"),
+    )
+    card = add_cards(collection, model, {
+        "Heading": "Geography", "Cue": "Where do koalas live?",
+        "Key": "Australia", "Note": "<div><br></div>",
+        "Source": "https://example.invalid/redirect",
+    })[0]
+    context = extract_card_context(card)
+    assert context.question == "Geography\nWhere do koalas live?"
+    assert context.targets == ("Australia",)
+    assert context.context == ""
+
+
+def test_recognizes_structural_context_and_excludes_fields_before_divider(collection):
+    model = custom_notetype(
+        collection,
+        "{{Cue}}",
+        "{{FrontSide}}<p>{{Heading}}</p><div id=answer>{{Key}}</div>"
+        "<aside>{{Reference}}</aside><details>{{Example}}</details>"
+        "{{hint:Hint}}<span data-ai-review-context>{{Marked}}</span>",
+        ("Cue", "Heading", "Key", "Reference", "Example", "Hint", "Marked"),
+    )
+    card = add_cards(collection, model, {
+        "Cue": "Question", "Heading": "Header only", "Key": "Target",
+        "Reference": "Reference", "Example": "Example", "Hint": "Optional hint", "Marked": "Marked",
+    })[0]
+    result = extract_card_context(card)
+    assert result.targets == ("Target",)
+    assert result.context.splitlines() == ["Reference", "Example", "Optional hint", "Marked"]
+
+
+def test_mapping_resolves_ambiguity_and_picks_only_configured_context(collection):
+    model = custom_notetype(
+        collection, "{{Cue}}", "{{FrontSide}}<hr id=answer>{{Key}}<hr>{{Aside}}{{Unused}}",
+        ("Cue", "Key", "Aside", "Unused"),
+    )
+    card = add_cards(collection, model, {
+        "Cue": "Question", "Key": "Answer", "Aside": "Context", "Unused": "Other",
+    })[0]
+    assert not extract_card_context(card).supported
+    mapping = {model["name"]: {"answer": "Key", "context": ["Aside", "Aside", "Missing", "Cue", "Key"]}}
+    result = extract_card_context(card, mapping)
+    assert result.targets == ("Answer",)
+    assert result.context == "Context"
+
+
+@pytest.mark.parametrize("bad_answer", ["Missing", "Blank", "Cue", [], "Hidden"])
+def test_invalid_mapping_is_reported_without_selecting_another_answer(collection, bad_answer):
+    model = custom_notetype(
+        collection, "{{Cue}}", "{{FrontSide}}<hr id=answer>{{Key}}{{Blank}}<i hidden>{{Hidden}}</i>",
+        ("Cue", "Key", "Blank", "Hidden"),
+    )
+    card = add_cards(collection, model, {"Cue": "Question", "Key": "Answer", "Hidden": "Invisible"})[0]
+    mapping = {model["name"]: {"answer": bad_answer}}
+    result = extract_card_context(card, mapping)
+    assert not result.supported
+    assert result.targets == ()
+    assert result.reason == "invalid_mapping"
+    assert extract_card_context(card).targets == ("Answer",)
+
+
+def test_mapping_preserves_reverse_direction(collection):
+    model = collection.models.by_name("Basic (and reversed card)")
+    cards = add_cards(collection, model, {"Front": "Cue", "Back": "Reply"})
+    mapping = {model["name"]: {"answer": "Back"}}
+    assert extract_card_context(cards[0], mapping).targets == ("Reply",)
+    assert extract_card_context(cards[1], mapping).targets == ("Cue",)
+
+
+def test_native_type_and_cloze_take_precedence_over_mapping(collection):
+    typed = collection.models.by_name("Basic (type in the answer)")
+    card = add_cards(collection, typed, {"Front": "Cue", "Back": "Native answer"})[0]
+    assert extract_card_context(card, {typed["name"]: {"answer": "Front"}}).targets == ("Native answer",)
+
+    cloze = collection.models.by_name("Cloze")
+    card = add_cards(collection, cloze, {"Text": "{{c1::Native mask}}", "Back Extra": "Aside"})[0]
+    assert extract_card_context(card, {cloze["name"]: {"answer": "Back Extra"}}).targets == ("Native mask",)
+
+
+def test_script_cannot_be_used_as_the_source_of_a_mapped_answer(collection):
+    model = custom_notetype(
+        collection,
+        '{{Cue}} <button>Check</button>',
+        '<script>configure("{{Key}}")</script><div hidden>{{Key}}</div>',
+        ("Cue", "Key"),
+    )
+    card = add_cards(collection, model, {"Cue": "Question", "Key": "Answer"})[0]
+    result = extract_card_context(card, {model["name"]: {"answer": "Key"}})
+    assert not result.supported
+    assert result.reason == "invalid_mapping"
+
+
+def test_mapping_can_use_static_answer_with_interactive_question(collection):
+    model = custom_notetype(
+        collection,
+        '{{Cue}} <button>Check</button>',
+        '<p>{{Key}}</p><script>configure()</script>',
+        ("Cue", "Key"),
+    )
+    card = add_cards(collection, model, {"Cue": "Question", "Key": "Answer"})[0]
+    assert not extract_card_context(card).supported
+    assert extract_card_context(card, {model["name"]: {"answer": "Key"}}).targets == ("Answer",)
+
+
+def test_answer_region_with_unattributed_image_is_unsupported(collection):
+    model = custom_notetype(collection, "{{Cue}}", "{{Key}}<img src=ref.png>", ("Cue", "Key"))
+    card = add_cards(collection, model, {"Cue": "Question", "Key": "Caption"})[0]
+    assert not extract_card_context(card).supported
+
+
+def test_answer_must_be_visible_after_the_rendered_divider(collection):
+    model = custom_notetype(collection, "{{Cue}}", "{{FrontSide}}<hr id=answer>{{Key}}", ("Cue", "Key"))
+    card = add_cards(collection, model, {"Cue": "Question", "Key": "Answer"})[0]
+    # Simulate a rendering hook that moves the only visible copy above the divider.
+    render = card.render_output()
+    render.answer_text = "Answer<hr id=answer><span style='display:none'>Answer</span>"
+    assert not extract_card_context(card).supported
+    result = extract_card_context(card, {model["name"]: {"answer": "Key"}})
+    assert result.reason == "invalid_mapping"

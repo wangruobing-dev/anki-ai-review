@@ -1,0 +1,13 @@
+[project]
+name = "anki-ai-review"
+version = "1.0.1"
+requires-python = ">=3.13"
+description = "AI-assisted answer review for Anki"
+license = "AGPL-3.0-or-later"
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10", "anki==26.8.1"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

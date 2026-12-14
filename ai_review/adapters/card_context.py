@@ -1,0 +1,355 @@
+"""Extract a text-only grading snapshot through the active Anki Card."""
+
+import re
+from collections.abc import Iterable
+from dataclasses import replace
+from typing import TYPE_CHECKING
+from uuid import uuid4
+
+from ..core.cloze_parser import (
+    AUDIO_MARKER,
+    MEDIA_TAGS,
+    Element,
+    elements,
+    extract_cloze_targets,
+    has_media,
+    is_obsidian_link,
+    plain_text,
+    rendered_html,
+)
+from ..core.models import CardContext
+
+if TYPE_CHECKING:
+    from anki.cards import Card
+
+
+MODEL_STD = 0
+MODEL_CLOZE = 1
+TYPE_ANSWER = re.compile(r"\[\[type:(.+?)\]\]")
+TEMPLATE_TOKEN = re.compile(r"<!--.*?-->|{{\s*([^{}]*?)\s*}}", re.DOTALL)
+EMPTY_FIELD = re.compile(r"(?:[\x09-\x0d ]|</?(?:br|div) ?/?>)*", re.IGNORECASE)
+NATIVE_HINT_HANDLER = re.compile(
+    r"this\.style\.display='none';\s*"
+    r"document\.getElementById\('hint[0-9a-f]+'\)\.style\.display='block';\s*return false;"
+)
+ANSWER_MARKER = "data-ai-review-answer"
+CONTEXT_MARKER = "data-ai-review-context"
+NO_MAPPING = object()
+
+
+def _typed_field(raw_question: str, fields: dict[str, str]) -> tuple[str, str]:
+    markers = list(dict.fromkeys(TYPE_ANSWER.findall(raw_question)))
+    if len(markers) != 1:
+        return "", ""
+    name = markers[0]
+    prefix, separator, field_name = name.partition(":")
+    if separator and prefix in {"nc", "cloze"}:
+        return prefix, field_name if field_name in fields else ""
+    return "", name if name in fields else ""
+
+
+def _audio(tags: Iterable[object]) -> bool:
+    return any(hasattr(tag, "filename") for tag in tags)
+
+
+def _has_interaction(question: Element) -> bool:
+    for node in elements(question, include_hidden=True):
+        if node.tag in {"button", "select", "script"}:
+            return True
+        if node.tag == "input" or node.attrs.get("role") in {"checkbox", "option", "radio"}:
+            return True
+        for attr, value in node.attrs.items():
+            if attr.startswith("on") and not (
+                node.tag == "a" and node.attrs.get("href") == "#" and "hint" in node.classes
+                and attr == "onclick" and NATIVE_HINT_HANDLER.fullmatch(value.strip())
+            ):
+                return True
+    return False
+
+
+def _template_slots(source: str, fields: dict[str, str]) -> tuple[Element, dict[str, tuple[str, str]]]:
+    """Preserve field identity in template text nodes, without injecting note HTML."""
+    if source.lstrip().startswith("{{=<% %>=}}"):
+        return Element(), {}
+    prefix = uuid4().hex
+    slots = {}
+    sections: list[tuple[str, bool]] = []
+    parts = []
+    offset = 0
+    active = True
+    for token in TEMPLATE_TOKEN.finditer(source):
+        if active:
+            parts.append(source[offset:token.start()])
+        offset = token.end()
+        if token[1] is None:
+            continue
+        expression = token[1].strip()
+        operator = expression[:1]
+        if operator in {"#", "^"}:
+            name = expression[1:].strip()
+            if name not in fields:
+                return Element(), {}
+            matches = not EMPTY_FIELD.fullmatch(fields[name])
+            active = active and (matches if operator == "#" else not matches)
+            sections.append((name, active))
+        elif operator == "/":
+            if not sections or sections.pop()[0] != expression[1:].strip():
+                return Element(), {}
+            active = sections[-1][1] if sections else True
+        elif active and operator != "!":
+            filters, _, name = expression.rpartition(":")
+            if name in fields:
+                marker = prefix + str(len(slots)) + ";"
+                slots[marker] = (name, filters)
+                parts.append(marker)
+    if sections:
+        return Element(), {}
+    parts.append(source[offset:])
+    return rendered_html("".join(parts)), slots
+
+
+def _answer_dividers(root: Element) -> list[Element]:
+    return [node for node in elements(root) if node.attrs.get("id") == "answer"]
+
+
+def _rendered_answer_text(root: Element) -> str:
+    dividers = _answer_dividers(root)
+    if not dividers:
+        return plain_text(root)
+    if len(dividers) != 1:
+        return ""
+
+    divider = dividers[0]
+    reached = False
+
+    def text_region(node: Element) -> Element | None:
+        nonlocal reached
+        if node.hidden or is_obsidian_link(node):
+            return None
+        if node is divider:
+            reached = True
+        if reached:
+            return node
+        children = []
+        for child in node.children:
+            part = text_region(child) if isinstance(child, Element) else child if reached else None
+            if part is not None:
+                children.append(part)
+        return Element(node.tag, node.attrs, children) if children else None
+
+    region = text_region(root)
+    return plain_text(region) if region is not None else ""
+
+
+def _visible_fields(
+    root: Element,
+    slots: dict[str, tuple[str, str]],
+    *,
+    divide_answer: bool = False,
+) -> dict[str, set[str]]:
+    """Classify text replacements by their location, excluding attributes and links."""
+    dividers = _answer_dividers(root) if divide_answer else []
+    if len(dividers) > 1:
+        return {}
+    divider = dividers[0] if dividers else None
+    zone = "question" if divider is not None else "answer"
+    found: dict[str, set[str]] = {}
+    pattern = re.compile("|".join(slots)) if slots else None
+
+    def collect(node: Element, supplementary: bool = False) -> None:
+        nonlocal zone
+        if node.hidden or node.tag in MEDIA_TAGS or is_obsidian_link(node):
+            return
+        if node is divider:
+            zone = "answer"
+        supplementary = supplementary or node.tag in {"aside", "details"} or CONTEXT_MARKER in node.attrs
+        for child in node.children:
+            if isinstance(child, Element):
+                collect(child, supplementary)
+            elif pattern:
+                for marker in pattern.findall(child):
+                    name, filters = slots[marker]
+                    role = "context" if supplementary or filters == "hint" else zone
+                    if filters not in {"", "text", "hint"}:
+                        role = "unknown"
+                    found.setdefault(name, set()).add(role)
+
+    collect(root)
+    return found
+
+
+def _field_text(raw: str) -> str:
+    tree = rendered_html(raw)
+    if has_media(tree) or AUDIO_MARKER.search(raw):
+        return ""
+    return plain_text(tree)
+
+
+def _normalized(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _visible_text(value: str, rendered: str) -> bool:
+    # Match whole words where applicable without imposing word boundaries on CJK text.
+    value, rendered = _normalized(value), _normalized(rendered)
+    if not value:
+        return False
+    start = r"(?<![a-zA-Z0-9_])" if re.match(r"[a-zA-Z0-9_]", value) else ""
+    end = r"(?![a-zA-Z0-9_])" if re.search(r"[a-zA-Z0-9_]$", value) else ""
+    return bool(re.search(start + re.escape(value) + end, rendered))
+
+
+def _mapped_context(mapping: dict, fields: dict[str, str], question: str, target: str) -> str:
+    names = mapping.get("context")
+    if not isinstance(names, list):
+        return ""
+    return "\n".join(dict.fromkeys(
+        value for name in names
+        if isinstance(name, str) and name != mapping["answer"] and (value := _field_text(fields.get(name, "")))
+        and _normalized(value) != _normalized(target) and not _visible_text(value, question)
+    ))
+
+
+def _answer_on_other_template(name: str, templates: list[dict], current: dict, fields: dict[str, str]) -> bool:
+    for template in templates:
+        if template["ord"] == current["ord"]:
+            continue
+        front = _visible_fields(*_template_slots(template["qfmt"], fields))
+        if name not in front:
+            back = _visible_fields(*_template_slots(template["afmt"], fields), divide_answer=True)
+            if "answer" in back.get(name, ()):
+                return True
+    return False
+
+
+def _standard_target(
+    front: Element,
+    back: Element,
+    template: dict,
+    templates: list[dict],
+    fields: dict[str, str],
+    question: str,
+    mapping: object,
+    answer_audio: bool,
+) -> tuple[tuple[str, ...], str, str]:
+    front_fields = _visible_fields(*_template_slots(template["qfmt"], fields))
+    back_template, back_slots = _template_slots(template["afmt"], fields)
+    back_fields = _visible_fields(back_template, back_slots, divide_answer=True)
+    back_text = _rendered_answer_text(back)
+    if mapping is not NO_MAPPING:
+        name = mapping.get("answer") if isinstance(mapping, dict) else None
+        if not isinstance(name, str) or not (value := _field_text(fields.get(name, ""))):
+            return (), "", "invalid_mapping"
+        if name not in front_fields and "answer" in back_fields.get(name, ()):
+            if _visible_text(value, back_text) and _normalized(value) != _normalized(question):
+                return (value,), _mapped_context(mapping, fields, question, value), ""
+        # A note-type mapping for the forward card must not become the target on its reverse.
+        if name not in front_fields or not _answer_on_other_template(name, templates, template, fields):
+            return (), "", "invalid_mapping"
+
+    if _has_interaction(front) or _has_interaction(back) or has_media(back) or answer_audio:
+        return (), "", "ambiguous_answer"
+
+    candidates = []
+    context = []
+    for name, roles in back_fields.items():
+        if name in front_fields:
+            continue
+        raw = fields[name]
+        field = rendered_html(raw)
+        value = plain_text(field)
+        has_nontext = has_media(field) or bool(AUDIO_MARKER.search(raw))
+        if roles == {"context"}:
+            if value and not has_nontext:
+                context.append(value)
+        elif roles.intersection({"answer", "unknown"}) and (value or has_nontext):
+            if "unknown" in roles or has_nontext or not _visible_text(value, back_text):
+                return (), "", "ambiguous_answer"
+            candidates.append(value)
+    if len(candidates) != 1 or _normalized(candidates[0]) == _normalized(question):
+        return (), "", "ambiguous_answer"
+    return tuple(candidates), "\n".join(value for value in context if value != candidates[0]), ""
+
+
+def _preview_typed_cloze(card: "Card", notetype: dict, template: dict, field: str) -> Element:
+    # Use the same in-memory preview API as the Anki card-layout editor.
+    from anki.template import TemplateRenderContext
+
+    cloze = "{{cloze:" + field + "}}"
+    # Anki first looks up an existing card by the saved template ordinal.
+    # A Cloze template is shared, so select the reviewing card explicitly.
+    preview = {**template, "ord": card.ord, "qfmt": cloze, "afmt": cloze}
+    output = TemplateRenderContext.from_card_layout(
+        card.note(), card, notetype, preview, fill_empty=False
+    ).render()
+    return rendered_html(output.question_text)
+
+
+def _extract(card: "Card", result: CardContext, field_mappings: dict | None) -> CardContext:
+    notetype = card.note_type()
+    template = card.template()
+    result = replace(result, note_type=notetype["name"], template=template["name"])
+    if notetype["type"] not in {MODEL_STD, MODEL_CLOZE}:
+        return replace(result, reason="unsupported_card")
+
+    render = card.render_output()
+    question_html = render.question_text
+    front = rendered_html(TYPE_ANSWER.sub("", question_html))
+    back = rendered_html(TYPE_ANSWER.sub("", render.answer_text))
+    question = plain_text(front)
+    result = replace(result, question=question)
+    if has_media(front) or _audio(render.question_av_tags) or AUDIO_MARKER.search(question_html):
+        return replace(result, reason="media_required")
+    if not question:
+        return replace(result, reason="ambiguous_answer")
+
+    targets: tuple[str, ...] = ()
+    context = ""
+    if notetype["type"] == MODEL_CLOZE:
+        targets, context = extract_cloze_targets(front, result.ord + 1)
+        has_cloze_mask = any("data-cloze" in node.attrs for node in elements(front))
+        if not has_cloze_mask and TYPE_ANSWER.search(question_html):
+            prefix, field = _typed_field(question_html, dict(card.note().items()))
+            if prefix == "cloze" and field:
+                preview = _preview_typed_cloze(card, notetype, template, field)
+                targets, context = extract_cloze_targets(preview, result.ord + 1)
+    else:
+        marked = [node for node in elements(back) if ANSWER_MARKER in node.attrs]
+        if marked:
+            if not any(has_media(node) for node in marked):
+                targets = tuple(plain_text(node) for node in marked)
+        elif TYPE_ANSWER.search(question_html):
+            fields = dict(card.note().items())
+            prefix, field = _typed_field(question_html, fields)
+            if prefix != "cloze" and field:
+                targets = (_field_text(fields[field]),)
+        else:
+            mappings = field_mappings if isinstance(field_mappings, dict) else {}
+            targets, context, reason = _standard_target(
+                front, back, template, notetype["tmpls"], dict(card.note().items()), question,
+                mappings.get(result.note_type, NO_MAPPING),
+                _audio(render.answer_av_tags) or bool(AUDIO_MARKER.search(render.answer_text)),
+            )
+            if reason:
+                return replace(result, reason=reason)
+
+    if not targets or not all(targets):
+        return replace(result, reason="ambiguous_answer")
+
+    supplementary = (
+        plain_text(node) for node in elements(back) if CONTEXT_MARKER in node.attrs
+    )
+    context = "\n".join(dict.fromkeys(
+        line for value in (context, *supplementary) for line in value.splitlines() if line
+    ))
+    return replace(result, targets=targets, context=context, supported=True)
+
+
+def extract_card_context(card: "Card", field_mappings: dict | None = None) -> CardContext:
+    """Read the active card on Anki's collection thread before starting network work."""
+    result = CardContext(card_id=card.id, note_id=card.nid, ord=card.ord)
+    try:
+        return _extract(card, result, field_mappings)
+    except Exception:
+        # A broken template or another add-on's rendering hook must not interrupt review.
+        return replace(result, reason="card_context_error")

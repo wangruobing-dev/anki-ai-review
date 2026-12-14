@@ -1,0 +1,32 @@
+.ai-review {
+  --ai-review-border: var(--border, #c7c7c7);
+  --ai-review-bg: var(--canvas, rgba(127, 127, 127, 0.08));
+  --ai-review-text: var(--fg, inherit);
+  box-sizing: border-box;
+  width: min(100%, 760px);
+  margin: 1.2em auto 0;
+  padding: 0.8em 1em;
+  border: 1px solid var(--ai-review-border);
+  border-radius: 10px;
+  color: var(--ai-review-text);
+  background: var(--ai-review-bg);
+  font: 14px/1.45 system-ui, sans-serif;
+  text-align: left;
+}
+.ai-review[hidden], .ai-review [hidden] { display: none !important; }
+.ai-review__header, .ai-review__actions { display: flex; align-items: center; gap: 0.6em; }
+.ai-review__header { justify-content: space-between; }
+.ai-review button, .ai-review textarea { font: inherit; color: inherit; }
+.ai-review button { cursor: pointer; }
+.ai-review__toggle { display: flex; gap: 0.5em; align-items: center; border: 0; background: transparent; font-weight: 650; }
+.ai-review__enabled { display: inline-flex; align-items: center; gap: 0.4em; font-size: 0.9em; }
+.ai-review__content { padding-top: 0.7em; }
+.ai-review textarea { box-sizing: border-box; display: block; width: 100%; min-height: 5em; resize: vertical; padding: 0.65em; border: 1px solid var(--ai-review-border); border-radius: 6px; background: var(--canvas, Canvas); }
+.ai-review__actions { margin-top: 0.5em; }
+.ai-review__actions button, .ai-review [data-ai-action="retry"] { padding: 0.35em 0.8em; border: 1px solid var(--ai-review-border); border-radius: 5px; background: transparent; }
+.ai-review__status { min-height: 1.4em; margin: 0.55em 0 0; }
+.ai-review__result { border-top: 1px solid var(--ai-review-border); margin-top: 0.65em; padding-top: 0.65em; overflow-wrap: anywhere; }
+.ai-review__result ul { margin: 0.25em 0 0.6em; padding-left: 1.4em; }
+.ai-review__rating { font-size: 1.05em; font-weight: 700; }
+.nightMode .ai-review, .night_mode .ai-review { --ai-review-bg: var(--canvas, rgba(255,255,255,0.06)); --ai-review-border: var(--border, #555); }
+@media (prefers-color-scheme: dark) { .ai-review { --ai-review-bg: rgba(255,255,255,0.06); --ai-review-border: #555; } }
