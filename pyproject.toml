@@ -1,6 +1,6 @@
 [project]
 name = "anki-ai-review"
-version = "1.0.1"
+version = "1.1.0"
 requires-python = ">=3.13"
 description = "AI-assisted answer review for Anki"
 license = "AGPL-3.0-or-later"

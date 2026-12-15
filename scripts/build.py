@@ -43,4 +43,4 @@ def build(destination):
     return destination
 
 if __name__ == "__main__":
-    print(build(ROOT / "dist" / "ai-review-1.0.1.ankiaddon"))
+    print(build(ROOT / "dist" / "ai-review-1.1.0.ankiaddon"))

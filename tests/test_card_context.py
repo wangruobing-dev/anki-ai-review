@@ -327,3 +327,91 @@ def test_answer_must_be_visible_after_the_rendered_divider(collection):
     assert not extract_card_context(card).supported
     result = extract_card_context(card, {model["name"]: {"answer": "Key"}})
     assert result.reason == "invalid_mapping"
+
+
+def enhanced_model(collection, *, name="Enhanced Cloze 2.1 v2", template_name="Enhanced Cloze", extra="", reveal=False):
+    models = collection.models
+    model = models.new(name)
+    model["type"] = 1
+    for field in ("Content", "Cloze99", "Note"):
+        models.add_field(model, models.new_field(field))
+    template = models.new_template(template_name)
+    template["qfmt"] = (
+        '<script>var revealPseudoClozesByDefault=false; function enhancedClozesMain(){'
+        'const a="genuine-cloze", b="pseudo-cloze";}</script>'
+        '<div id="card-body"><span id="enhanced-clozes"></span>'
+        '<div style="display:none">{{Note}}</div></div>'
+        '<span id="enhanced-cloze-content" style="display:none">{{Content}}</span>'
+        '<span id="edit-clozes" style="display:none">{{edit:cloze:Content}}</span>'
+        '<span style="display:none">{{cloze:Content}}</span>'
+        '<span style="display:none">{{cloze:Cloze99}}</span>' + extra
+    )
+    if reveal:
+        template["qfmt"] = template["qfmt"].replace("revealPseudoClozesByDefault=false", "revealPseudoClozesByDefault=true")
+    template["afmt"] = template["qfmt"]
+    models.add_template(model, template)
+    models.add(model)
+    return model
+
+
+def test_enhanced_cloze_uses_only_current_ordinal_and_masks_other_answers(collection):
+    model = enhanced_model(collection)
+    cards = add_cards(collection, model, {
+        "Content": 'Question {{c1::first::hint}} {{c1::second}} {{c1::third}} {{c1::fourth}} {{c1::fifth}}; other {{c2::PRIVATE_OTHER}}',
+        "Note": 'PRIVATE_NOTE <a href="obsidian://open?vault=private">open in Obsidian</a>',
+    })
+    first = extract_card_context(cards[0])
+    assert first.supported and first.targets == ("first", "second", "third", "fourth", "fifth")
+    assert "hint" in first.question and "PRIVATE_OTHER" not in first.question
+    assert "PRIVATE_OTHER" not in first.context and "PRIVATE_NOTE" not in first.question + first.context
+    assert "obsidian://" not in first.question + first.context
+    second = extract_card_context(cards[1])
+    assert second.supported and second.targets == ("PRIVATE_OTHER",)
+    assert all(value not in second.question + second.context for value in ("first", "second", "third", "fourth", "fifth"))
+
+
+@pytest.mark.parametrize("name,template_name,extra", [
+    ("Other Cloze", "Enhanced Cloze", ""),
+    ("Enhanced Cloze 2.1 v2", "Other", ""),
+    ("Enhanced Cloze 2.1 v2", "Enhanced Cloze", '<span id="enhanced-cloze-content" hidden>conflict</span>'),
+])
+def test_enhanced_cloze_refuses_nonmatching_or_ambiguous_templates(collection, name, template_name, extra):
+    model = enhanced_model(collection, name=name, template_name=template_name, extra=extra)
+    card = add_cards(collection, model, {"Content": "Prompt {{c1::secret}}"})[0]
+    assert not extract_card_context(card).supported
+
+
+def test_enhanced_cloze_rejects_media_target_and_nonempty_cloze99(collection):
+    model = enhanced_model(collection)
+    media = add_cards(collection, model, {"Content": 'Prompt {{c1::<img src="x.png">}}'})[0]
+    assert not extract_card_context(media).supported
+    extra = add_cards(collection, model, {"Content": "Prompt {{c1::secret}}", "Cloze99": "{{c1::another}}"})[0]
+    assert not extract_card_context(extra).supported
+
+
+def test_enhanced_cloze_custom_revealed_pseudo_clozes_are_not_guessed(collection):
+    model = enhanced_model(collection, reveal=True)
+    card = add_cards(collection, model, {"Content": "Prompt {{c1::current}} {{c2::other}}"})[0]
+    assert not extract_card_context(card).supported
+
+
+@pytest.mark.parametrize("content,ordinal", [
+    ("{{c1::outer {{c2::inner}}}}", 1),
+    ("{{c1,2::shared}}", 1),
+    ("{{c1::ok}} {{c501::too high}}", 1),
+    ("{{c0::invalid}}", 1),
+    ("{{c01::nonstandard}}", 1),
+    ("{{c501::too high}}", 501),
+    ("{{C1::nonstandard}}", 1),
+    ("{{c1::unfinished", 1),
+])
+def test_enhanced_rejects_unsupported_content_syntax(content, ordinal):
+    from ai_review.adapters.card_context import _enhanced_cloze_content_supported
+    assert not _enhanced_cloze_content_supported(content, ordinal)
+
+
+def test_enhanced_rejects_nested_and_multiple_ordinal_cards(collection):
+    model = enhanced_model(collection)
+    for content in ("{{c1::outer {{c2::inner}}}}", "{{c1,2::shared}}"):
+        cards = add_cards(collection, model, {"Content": content})
+        assert cards and all(not extract_card_context(card).supported for card in cards.values())

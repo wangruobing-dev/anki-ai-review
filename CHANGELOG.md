@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0 — Unreleased
+
+- Added AI-generated questions, follow-up questions, Markdown explanations and separate prompts for each activity.
+- Added local knowledge libraries, document import, keyword and vector retrieval, verified reference IDs and independent upload permissions.
+- Added opt-in reasoning effort per feature and explicit reporting when a service requires a retry with default reasoning.
+- Added isolated Windows GUI tests and an upgrade check for the local knowledge index. The public download remains v1.0.1.
+
 ## 1.0.1
 
 - Added semantic answer assessment and suggested Anki ratings for supported cards.

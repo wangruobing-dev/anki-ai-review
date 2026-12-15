@@ -7,6 +7,9 @@ from copy import deepcopy
 from pathlib import Path
 
 from ..core.session import future_outcome
+from ..core.grading import display_prompt, stored_prompt
+from ..core.learning import EXPLANATION_MODES, FEATURES as LEARNING_FEATURES, QUESTION_MODES, RULES, learning_options
+from ..core.reasoning import LEVELS, FEATURES, reasoning_parameter
 
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
@@ -32,6 +35,11 @@ DEFAULT_CONFIG = {
     "show_missing": True,
     "debug": False,
     "field_mappings": {},
+    "reasoning": {"enabled": False, "default": "default", "features": {}, "supported_levels": [], "mapping": {}},
+    "knowledge": {"enabled": False},
+    "knowledge_embedding": {},
+    "knowledge_retrieval": {},
+    "learning": {},
 }
 
 _ENUMS = {
@@ -46,7 +54,7 @@ _STRINGS = {"shortcut", "provider", "base_url", "api_key", "model", "prompt"}
 def normalize_config(value):
     """Return the known settings with safe defaults and bounded numeric values."""
     source = value if isinstance(value, dict) else {}
-    result = dict(DEFAULT_CONFIG)
+    result = deepcopy(DEFAULT_CONFIG)
     for key, allowed in _ENUMS.items():
         candidate = source.get(key)
         if isinstance(candidate, str) and candidate in allowed:
@@ -59,6 +67,19 @@ def normalize_config(value):
             result[key] = source[key]
     mappings = source.get("field_mappings", {})
     result["field_mappings"] = deepcopy(mappings) if isinstance(mappings, dict) else {}
+    reasoning = source.get("reasoning")
+    if isinstance(reasoning, dict):
+        result["reasoning"] = deepcopy(reasoning)
+    knowledge = source.get("knowledge")
+    if isinstance(knowledge, dict):
+        result["knowledge"] = deepcopy(knowledge)
+    embedding = source.get("knowledge_embedding")
+    if isinstance(embedding, dict):
+        result["knowledge_embedding"] = deepcopy(embedding)
+    retrieval = source.get("knowledge_retrieval")
+    if isinstance(retrieval, dict):
+        result["knowledge_retrieval"] = deepcopy(retrieval)
+    result["learning"] = learning_options(source)
     ranges = {"temperature": (0.0, 2.0), "max_tokens": (1, 131072), "timeout": (1, 600)}
     for key, (low, high) in ranges.items():
         candidate = source.get(key)
@@ -68,6 +89,9 @@ def normalize_config(value):
         result["max_tokens"] = DEFAULT_CONFIG["max_tokens"]
     if type(result["timeout"]) is not int:
         result["timeout"] = DEFAULT_CONFIG["timeout"]
+    top_p = source.get("top_p")
+    if type(top_p) in (float, int) and 0 < top_p <= 1:
+        result["top_p"] = top_p
     return result
 
 
@@ -136,13 +160,13 @@ def prompt_text():
         return ""
 
 
-def open_settings(mw, addon_module, on_saved=None, review_session=None):
+def open_settings(mw, addon_module, on_saved=None, review_session=None, knowledge_db_path=None):
     """Open a native, localized Qt settings dialog for Anki's add-on config."""
     from aqt.qt import (
         QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
-        QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, Qt,
+        QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, Qt,
         QPushButton, QPlainTextEdit, QSpinBox, QTabWidget, QVBoxLayout,
-        QListWidget, QListWidgetItem,
+        QListWidget, QListWidgetItem, QScrollArea,
         QWidget,
     )
     from ..providers.base import ProviderError
@@ -157,9 +181,12 @@ def open_settings(mw, addon_module, on_saved=None, review_session=None):
     controls = {}
 
     def form_tab(label):
-        widget = QWidget(tabs)
+        scroll = QScrollArea(tabs)
+        scroll.setWidgetResizable(True)
+        widget = QWidget()
         form = QFormLayout(widget)
-        tabs.addTab(widget, text[label])
+        scroll.setWidget(widget)
+        tabs.addTab(scroll, text[label])
         return form
 
     general = form_tab("general")
@@ -207,7 +234,7 @@ def open_settings(mw, addon_module, on_saved=None, review_session=None):
     connection.addRow(connection_status)
 
     grading = form_tab("grading")
-    prompt = QPlainTextEdit(config["prompt"] or prompt_text())
+    prompt = QPlainTextEdit(display_prompt(config["prompt"]))
     grading.addRow(text["prompt"], prompt)
     restore_prompt = QPushButton(text["restore_prompt"])
     restore_prompt.clicked.connect(lambda: prompt.setPlainText(prompt_text()))
@@ -223,6 +250,145 @@ def open_settings(mw, addon_module, on_saved=None, review_session=None):
     show_missing.setChecked(config["show_missing"])
     grading.addRow(show_explanation)
     grading.addRow(show_missing)
+
+    learning_form = form_tab("learning_title")
+    preferences = config["learning"]
+
+    def choice(form, label, values, selected, prefix=""):
+        combo = QComboBox()
+        for value in values:
+            combo.addItem(text.get(prefix + value, value), value)
+        combo.setCurrentIndex(max(0, combo.findData(selected)))
+        form.addRow(text[label], combo)
+        return combo
+
+    question_mode = choice(learning_form, "question_mode", QUESTION_MODES, preferences["question_mode"], "mode_")
+    explanation_mode = choice(learning_form, "explanation_mode", EXPLANATION_MODES, preferences["explanation_mode"], "mode_")
+    follow_maximum = QSpinBox()
+    follow_maximum.setRange(1, 10)
+    follow_maximum.setValue(preferences["max_follow_ups"])
+    learning_form.addRow(text["follow_max"], follow_maximum)
+    follow_checks = {}
+    for key in ("follow_up_enabled", "follow_up_auto", "allow_hints", "allow_extended"):
+        control = QCheckBox(text[key])
+        control.setChecked(preferences[key])
+        learning_form.addRow(control)
+        follow_checks[key] = control
+    prompt_editors = {}
+    for feature in LEARNING_FEATURES:
+        editor = QPlainTextEdit(preferences["prompts"].get(feature, ""))
+        editor.setPlaceholderText(RULES[feature])
+        editor.setMaximumHeight(74)
+        learning_form.addRow(text["reasoning_" + feature], editor)
+        reset = QPushButton(text["restore_prompt"])
+        reset.clicked.connect(editor.clear)
+        learning_form.addRow(reset)
+        prompt_editors[feature] = editor
+
+    rag_form = form_tab("rag_settings")
+    knowledge = config["knowledge"]
+    rag_enabled = QCheckBox(text["rag_enable"])
+    rag_enabled.setChecked(knowledge.get("enabled") is True)
+    rag_form.addRow(rag_enabled)
+    rag_consent = QCheckBox(text["rag_consent"])
+    rag_consent.setChecked(knowledge.get("remote_context_consent") is True)
+    rag_form.addRow(rag_consent)
+    rag_prompt = QLabel(text["rag_privacy"])
+    rag_prompt.setWordWrap(True)
+    rag_form.addRow(rag_prompt)
+    rag_checks = {}
+    flags = knowledge.get("features", {})
+    flags = flags if isinstance(flags, dict) else {}
+    for feature in ("grading", *LEARNING_FEATURES):
+        box = QCheckBox(text["reasoning_" + feature])
+        box.setChecked(flags.get(feature, feature != "grading") is True)
+        rag_checks[feature] = box
+        rag_form.addRow(box)
+    knowledge_widget = None
+    if knowledge_db_path is not None:
+        from .knowledge import build_knowledge_tab
+        from ..core.index_backup import backup_index
+
+        backup_button = QPushButton(text["knowledge_backup"])
+        backup_status = QLabel()
+        backup_status.setWordWrap(True)
+        rag_form.addRow(backup_button)
+        rag_form.addRow(backup_status)
+
+        def save_index_backup():
+            target, _ = QFileDialog.getSaveFileName(dialog, text["knowledge_backup"], "ai-review-knowledge.sqlite3", "SQLite (*.sqlite3)")
+            if not target:
+                return
+            backup_button.setEnabled(False)
+            backup_status.setText(text["testing"])
+
+            def work():
+                backup_index(knowledge_db_path, target)
+                return True, None
+
+            def finished(future):
+                if not dialog.isVisible():
+                    return
+                backup_button.setEnabled(True)
+                success, _error = future_outcome(future)
+                backup_status.setText(text["knowledge_backup_ok" if success else "knowledge_backup_failed"])
+
+            mw.taskman.run_in_background(work, finished)
+
+        backup_button.clicked.connect(save_index_backup)
+        knowledge_widget = build_knowledge_tab(mw, language=resolve_language(config["language"]), config=config,
+                                               db_path=knowledge_db_path)
+        tabs.addTab(knowledge_widget, text["knowledge_title"])
+
+    reasoning_form = form_tab("reasoning_title")
+    reasoning = config["reasoning"]
+    reasoning_enabled = QCheckBox(text["reasoning_enabled"])
+    reasoning_enabled.setChecked(reasoning.get("enabled") is True)
+    reasoning_form.addRow(reasoning_enabled)
+    ordered_levels = ("default", "none", "minimal", "low", "medium", "high", "xhigh", "max")
+    def level_selector(value, inherit=False):
+        selector = QComboBox()
+        if inherit:
+            selector.addItem(text["reasoning_inherit"], "inherit")
+        for level in ordered_levels:
+            selector.addItem(text["reasoning_default_level"] if level == "default" else level, level)
+        selector.setCurrentIndex(max(0, selector.findData(value)))
+        return selector
+    default_effort = level_selector(reasoning.get("default", "default"))
+    reasoning_form.addRow(text["reasoning_default"], default_effort)
+    feature_values = reasoning.get("features", {})
+    if not isinstance(feature_values, dict):
+        feature_values = {}
+    effort_controls = {}
+    for feature in ("grading", "questioning", "follow_up", "explanation"):
+        control = level_selector(feature_values.get(feature, "inherit"), True)
+        effort_controls[feature] = control
+        reasoning_form.addRow(text["reasoning_" + feature], control)
+    supported_levels = QListWidget()
+    configured_levels = reasoning.get("supported_levels", [])
+    if not isinstance(configured_levels, list):
+        configured_levels = []
+    for level in ordered_levels[1:]:
+        item = QListWidgetItem(level, supported_levels)
+        item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+        item.setCheckState(Qt.CheckState.Checked if level in configured_levels else Qt.CheckState.Unchecked)
+    reasoning_form.addRow(text["reasoning_supported"], supported_levels)
+    mapping_value = reasoning.get("mapping", {})
+    reasoning_mapping = QLineEdit(json.dumps(mapping_value, ensure_ascii=False) if isinstance(mapping_value, dict) else "{}")
+    reasoning_form.addRow(text["reasoning_mapping"], reasoning_mapping)
+    test_feature = choice(reasoning_form, "reasoning_test_feature", ("grading", *LEARNING_FEATURES), "grading", "reasoning_")
+    fallback = QCheckBox(text["reasoning_allow_fallback"])
+    fallback.setChecked(reasoning.get("allow_fallback") is True)
+    reasoning_form.addRow(fallback)
+    sampling = choice(reasoning_form, "reasoning_sampling", ("auto", "omit_temperature", "omit_top_p", "omit_both"),
+                      reasoning.get("sampling", "auto"), "mode_")
+    token_parameter = choice(reasoning_form, "reasoning_token_parameter", ("auto", "max_tokens", "max_completion_tokens"),
+                             reasoning.get("token_parameter", "auto"), "mode_")
+    test_reasoning = QPushButton(text["reasoning_test_feature"])
+    reasoning_form.addRow(test_reasoning)
+    reasoning_status = QLabel()
+    reasoning_status.setWordWrap(True)
+    reasoning_form.addRow(reasoning_status)
 
     mappings_form = form_tab("field_mappings")
     note_types = QComboBox()
@@ -332,6 +498,11 @@ def open_settings(mw, addon_module, on_saved=None, review_session=None):
     temperature.setRange(0, 2)
     temperature.setSingleStep(0.1)
     temperature.setValue(config["temperature"])
+    top_p = QDoubleSpinBox()
+    top_p.setRange(0, 1)
+    top_p.setSingleStep(0.05)
+    top_p.setSpecialValueText(text["mode_auto"])
+    top_p.setValue(config.get("top_p", 0))
     max_tokens = QSpinBox()
     max_tokens.setRange(1, 131072)
     max_tokens.setValue(config["max_tokens"])
@@ -339,13 +510,14 @@ def open_settings(mw, addon_module, on_saved=None, review_session=None):
     debug.setChecked(config["debug"])
     advanced.addRow(text["timeout"], timeout)
     advanced.addRow(text["temperature"], temperature)
+    advanced.addRow("top_p", top_p)
     advanced.addRow(text["max_tokens"], max_tokens)
     advanced.addRow(debug)
     logs_button = QPushButton(text["view_clear_logs"])
     advanced.addRow(logs_button)
 
     about = form_tab("about")
-    about.addRow(QLabel("AI Review · v1.0.1"))
+    about.addRow(QLabel("AI Review · v" + json.loads((PACKAGE_ROOT / "manifest.json").read_text(encoding="utf-8"))["human_version"]))
     about.addRow(QLabel(text["about_status"]))
     about.addRow(QLabel(text["about_description"]))
     help_text = QLabel(text["about_help"])
@@ -365,27 +537,58 @@ def open_settings(mw, addon_module, on_saved=None, review_session=None):
     layout.addWidget(buttons)
 
     def draft_config():
+        mapping = json.loads(reasoning_mapping.text() or "{}")
+        if not isinstance(mapping, dict) or any(k not in LEVELS - {"default"} or not isinstance(v, str) or not v.strip() for k, v in mapping.items()):
+            raise ValueError("invalid reasoning mapping")
+        reasoning_config = {
+            "enabled": reasoning_enabled.isChecked(), "default": default_effort.currentData(),
+            "features": {feature: control.currentData() for feature, control in effort_controls.items()},
+            "supported_levels": [supported_levels.item(i).text() for i in range(supported_levels.count())
+                                 if supported_levels.item(i).checkState() == Qt.CheckState.Checked],
+            "mapping": mapping,
+            "allow_fallback": fallback.isChecked(),
+            "sampling": sampling.currentData(),
+            "token_parameter": token_parameter.currentData(),
+        }
+        if reasoning_config["enabled"]:
+            for feature in FEATURES:
+                reasoning_parameter({"reasoning": reasoning_config}, feature)
         return normalize_config({
             **config,
+            **(knowledge_widget.config_updates() if knowledge_widget is not None else {}),
             "enabled": enabled.isChecked(), "language": language.currentData(),
             "reply_language": reply_language.currentData(), "expanded": expanded.isChecked(),
             "shortcut": shortcut.text(), "provider": provider.text(),
             "base_url": base_url.text(), "api_key": api_key.text(), "model": model.text(),
-            "prompt": prompt.toPlainText(), "strictness": strictness.currentData(),
+            "prompt": stored_prompt(prompt.toPlainText()), "strictness": strictness.currentData(),
             "show_explanation": show_explanation.isChecked(), "show_missing": show_missing.isChecked(),
             "field_mappings": deepcopy(edited_mappings),
-            "timeout": timeout.value(), "temperature": temperature.value(),
+            "timeout": timeout.value(), "temperature": temperature.value(), "top_p": top_p.value() or None,
             "max_tokens": max_tokens.value(), "debug": debug.isChecked(),
+            "reasoning": reasoning_config,
+            "knowledge": {**knowledge, "enabled": rag_enabled.isChecked(),
+                          "remote_context_consent": rag_consent.isChecked(),
+                          "features": {key: box.isChecked() for key, box in rag_checks.items()}},
+            "learning": {"question_mode": question_mode.currentData(), "explanation_mode": explanation_mode.currentData(),
+                         "max_follow_ups": follow_maximum.value(), **{k: v.isChecked() for k, v in follow_checks.items()},
+                         "prompts": {k: v.toPlainText() for k, v in prompt_editors.items()}},
         })
 
-    def test_connection_async():
+    def test_connection_async(feature="grading"):
+        current_status = connection_status if feature is None else reasoning_status
+        selected = feature or "grading"
+        try:
+            request_config = draft_config()
+        except (ValueError, ProviderError):
+            current_status.setText(text["reasoning_invalid"])
+            return
         test_button.setEnabled(False)
-        connection_status.setText(text["testing"])
-        request_config = draft_config()
+        test_reasoning.setEnabled(False)
+        current_status.setText(text["testing"])
 
         def task():
             try:
-                return test_connection(request_config), None
+                return test_connection(request_config, selected, report_fallback=True), None
             except ProviderError as exc:
                 return None, exc.code
             except Exception:
@@ -394,14 +597,18 @@ def open_settings(mw, addon_module, on_saved=None, review_session=None):
         def finished(outcome):
             elapsed, error = outcome
             test_button.setEnabled(True)
-            connection_status.setText(
+            test_reasoning.setEnabled(True)
+            current_status.setText(
                 text["connection_ok"].format(milliseconds=round(elapsed))
                 if error is None else text["error_" + error] if "error_" + error in text else text["error"]
             )
+            if not error and getattr(elapsed, "reasoning_fallback", False):
+                current_status.setText(current_status.text() + "\n" + text["reasoning_fallback_notice"])
 
         mw.taskman.run_in_background(task, lambda future: finished(future_outcome(future)))
 
-    test_button.clicked.connect(test_connection_async)
+    test_button.clicked.connect(lambda: test_connection_async(None))
+    test_reasoning.clicked.connect(lambda: test_connection_async(test_feature.currentData()))
 
     def show_clear_logs():
         entries = review_session.logs() if review_session else ()
@@ -433,14 +640,40 @@ def open_settings(mw, addon_module, on_saved=None, review_session=None):
         show_missing.setChecked(defaults["show_missing"])
         timeout.setValue(defaults["timeout"])
         temperature.setValue(defaults["temperature"])
+        top_p.setValue(0)
         max_tokens.setValue(defaults["max_tokens"])
         debug.setChecked(defaults["debug"])
+        reasoning_enabled.setChecked(False)
+        default_effort.setCurrentIndex(default_effort.findData("default"))
+        for control in effort_controls.values():
+            control.setCurrentIndex(control.findData("inherit"))
+        for i in range(supported_levels.count()):
+            supported_levels.item(i).setCheckState(Qt.CheckState.Unchecked)
+        reasoning_mapping.setText("{}")
+        fallback.setChecked(False)
+        sampling.setCurrentIndex(sampling.findData("auto"))
+        token_parameter.setCurrentIndex(token_parameter.findData("auto"))
+        question_mode.setCurrentIndex(question_mode.findData("auto"))
+        explanation_mode.setCurrentIndex(explanation_mode.findData("brief"))
+        follow_maximum.setValue(2)
+        for key, control in follow_checks.items():
+            control.setChecked(key == "follow_up_enabled")
+        for editor in prompt_editors.values():
+            editor.clear()
+        rag_enabled.setChecked(False)
+        rag_consent.setChecked(False)
+        for feature, box in rag_checks.items():
+            box.setChecked(feature != "grading")
         edited_mappings.clear()
         populate_mapping()
 
     restore.clicked.connect(restore_defaults)
-    if dialog.exec() == QDialog.DialogCode.Accepted:
-        saved = draft_config()
+    while dialog.exec() == QDialog.DialogCode.Accepted:
+        try:
+            saved = draft_config()
+        except (ValueError, ProviderError):
+            QMessageBox.warning(dialog, text["reasoning_title"], text["reasoning_invalid"])
+            continue
         mw.addonManager.writeConfig(addon_module, saved)
         if on_saved:
             on_saved(saved)

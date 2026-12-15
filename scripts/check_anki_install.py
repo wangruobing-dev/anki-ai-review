@@ -8,12 +8,13 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import sys
 import tempfile
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT / "dist" / "ai-review-1.0.1.ankiaddon"
+PACKAGE = ROOT / "dist" / "ai-review-1.1.0.ankiaddon"
 
 def main():
     if sys.platform != "win32": raise SystemExit("This test requires the locally installed Windows Anki 26.8.1")
@@ -47,17 +48,25 @@ def main():
         user_files = addon / "user_files"
         user_files.mkdir()
         (user_files / "sentinel.txt").write_text("synthetic", encoding="utf-8")
+        index = user_files / "knowledge.sqlite3"
+        with sqlite3.connect(index) as database:
+            database.execute("CREATE TABLE verification (entry TEXT)")
+            database.execute("INSERT INTO verification VALUES ('synthetic upgrade record')")
+        database.close()
         updated = manager.install(str(PACKAGE))
         if not isinstance(updated, InstallOk): raise RuntimeError("upgrade failed: " + repr(updated))
         assert manager.getConfig("ai_review")["model"] == "synthetic-upgrade-marker"
         assert (addon / "user_files" / "sentinel.txt").read_text(encoding="utf-8") == "synthetic"
+        with sqlite3.connect(index) as database:
+            assert database.execute("SELECT entry FROM verification").fetchone() == ("synthetic upgrade record",)
+        database.close()
         meta = manager.addonMeta("ai_review")
         assert meta.get("min_point_version") == 260801
-        assert meta.get("human_version") == "1.0.1"
+        assert meta.get("human_version") == "1.1.0"
         assert updated.compatible
         manager.deleteAddon("ai_review")
         assert not addon.exists()
-        print(json.dumps({"anki_version": version, "install": True, "upgrade_config_preserved": True, "upgrade_user_files_preserved": True, "uninstall_isolated_delete": True, "recognized_min_point_version": meta.get("min_point_version"), "recognized_human_version": meta.get("human_version"), "trash_integration_tested": False}, ensure_ascii=False, indent=2))
+        print(json.dumps({"anki_version": version, "install": True, "upgrade_config_preserved": True, "upgrade_user_files_preserved": True, "upgrade_knowledge_index_preserved": True, "uninstall_isolated_delete": True, "recognized_min_point_version": meta.get("min_point_version"), "recognized_human_version": meta.get("human_version"), "trash_integration_tested": False}, ensure_ascii=False, indent=2))
     _ = dll_handles
 
 if __name__ == "__main__": main()

@@ -30,12 +30,25 @@ def test_invalid_or_unknown_options_fall_back_to_safe_defaults():
     assert config["timeout"] == DEFAULT_CONFIG["timeout"]
 
 
+def test_reasoning_config_survives_normalization_without_sharing_mutable_state():
+    original = {"enabled": True, "default": "low", "features": {"grading": "high"},
+                "supported_levels": ["low", "high"], "mapping": {"high": "provider-high"}}
+    normalized = normalize_config({"reasoning": original})
+    assert normalized["reasoning"] == original
+    normalized["reasoning"]["supported_levels"].append("max")
+    assert original["supported_levels"] == ["low", "high"]
+    assert normalize_config({})["reasoning"]["enabled"] is False
+
+
 def test_locale_files_cover_same_ui_keys_in_english_and_chinese():
     zh = load_locale("zh-CN")
     en = load_locale("en-US")
 
     assert zh.keys() == en.keys()
     assert {"title", "submit", "clear", "retry", "settings", "error"} <= zh.keys()
+    assert {"reasoning_title", "reasoning_enabled", "reasoning_supported", "reasoning_mapping",
+            "reasoning_grading", "reasoning_questioning", "reasoning_follow_up", "reasoning_explanation",
+            "reasoning_inherit", "reasoning_default", "reasoning_default_level", "reasoning_invalid"} <= zh.keys()
 
 
 def test_locale_text_is_loaded_from_valid_utf8_json():

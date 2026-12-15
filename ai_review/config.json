@@ -16,5 +16,12 @@
   "show_explanation": true,
   "show_missing": true,
   "debug": false,
-  "field_mappings": {}
+  "field_mappings": {},
+  "reasoning": {
+    "enabled": false,
+    "default": "default",
+    "features": {},
+    "supported_levels": [],
+    "mapping": {}
+  }
 }

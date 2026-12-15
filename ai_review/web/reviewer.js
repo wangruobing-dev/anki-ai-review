@@ -5,6 +5,12 @@
   if (!panel) return;
 
   const answer = panel.querySelector("[data-ai-answer]");
+  const learning = panel.querySelector("[data-ai-learning]");
+  const generated = panel.querySelector("[data-ai-question]");
+  const ragStatus = panel.querySelector("[data-ai-rag]");
+  const questionMode = panel.querySelector("[data-ai-question-mode]");
+  const explanationMode = panel.querySelector("[data-ai-explanation-mode]");
+  const learningActions = panel.querySelector("[data-ai-learning-actions]");
   const status = panel.querySelector("[data-ai-status]");
   const resultBox = panel.querySelector("[data-ai-result]");
   const retry = panel.querySelector('[data-ai-action="retry"]');
@@ -20,6 +26,74 @@
   let displayedResult = null;
   let displayOptions = null;
   let ratingButtonCount = null;
+  let graded = false;
+  let awaitingFollowUp = false;
+  let busy = false;
+  let canFollow = true;
+  let hasHint = false;
+  let explanation = "";
+
+  function button(action) { return panel.querySelector(`[data-ai-action="${action}"]`); }
+  function visible(node, show) { if (node) node.hidden = !show; }
+  function setDisabled(action, off) { const node = button(action); if (node) node.disabled = off; }
+  function fillModes(node, modes, chosen) {
+    if (!node) return;
+    const selected = modes.includes(chosen) ? chosen : node.value || modes[0];
+    node.replaceChildren();
+    for (const mode of modes) {
+      const option = document.createElement("option");
+      option.value = mode;
+      option.textContent = t("mode_" + mode);
+      node.append(option);
+    }
+    node.value = selected;
+  }
+
+  // Model text only becomes text nodes. A compact Markdown subset uses fixed tags.
+  function safeMarkdown(parent, raw) {
+    let code = null, list = null, table = null;
+    const lines = String(raw || "").split(/\r?\n/);
+    const cells = line => line.trim().replace(/^\||\|$/g, "").split("|").map(x => x.trim());
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^\s*```/.test(line)) {
+        if (code) code = null;
+        else {
+          list = table = null;
+          const pre = document.createElement("pre");
+          code = document.createElement("code");
+          pre.append(code); parent.append(pre);
+        }
+      } else if (code) code.textContent += line + "\n";
+      else if (line.includes("|") && (table || /^\s*\|?\s*:?-{3,}/.test(lines[i + 1] || ""))) {
+        list = null;
+        const header = !table;
+        if (header) { table = document.createElement("table"); parent.append(table); i++; }
+        const row = document.createElement("tr");
+        for (const value of cells(line)) {
+          const cell = document.createElement(header ? "th" : "td"); cell.textContent = value; row.append(cell);
+        }
+        table.append(row);
+      } else {
+        table = null;
+        const item = /^\s*(?:[-*]|(\d+)[.)])\s+(.+)$/.exec(line);
+        if (item) {
+          const type = item[1] ? "ol" : "ul";
+          if (!list || list.type !== type) {
+            const node = document.createElement(type); parent.append(node); list = {type, node};
+          }
+          const child = document.createElement("li"); child.textContent = item[2]; list.node.append(child);
+        } else {
+          list = null;
+          if (!line.trim()) continue;
+          const heading = /^(#{1,6})\s+(.+)$/.exec(line);
+          const p = document.createElement(heading ? "h" + Math.min(6, heading[1].length + 2) : "p");
+          p.textContent = heading ? heading[2] : line;
+          parent.append(p);
+        }
+      }
+    }
+  }
 
   function t(key, fallback) { return strings[key] || fallback || key; }
   function format(template, values) {
@@ -49,6 +123,27 @@
     }
     if (list.childElementCount) parent.append(heading, list);
   }
+  function appendRequestDetails(parent, value) {
+    for (const [key, text] of [
+      ["reasoning_fallback", t("reasoning_fallback_notice")],
+      ["elapsed_ms", format(t("elapsed"), {milliseconds: value.elapsed_ms})],
+      ["total_tokens", format(t("token_usage"), {tokens: value.total_tokens})],
+      ["conflict", t("rag_conflict") + " " + value.conflict],
+    ]) {
+      if (value[key] === undefined || value[key] === false) continue;
+      const p = document.createElement("p"); p.textContent = text; parent.append(p);
+    }
+    if (!Array.isArray(value.sources) || !value.sources.length) return;
+    const details = document.createElement("details"), title = document.createElement("summary");
+    title.textContent = t("learning_sources", "Reference sources"); details.append(title);
+    for (const source of value.sources) {
+      const p = document.createElement("p");
+      p.textContent = [`[${source.number}] ${source.title}`, source.section, source.page ? t("rag_page") + source.page : ""].filter(Boolean).join(" · ");
+      const quote = document.createElement("blockquote"); quote.textContent = source.text;
+      details.append(p, quote);
+    }
+    parent.append(details);
+  }
   function renderResult(value, payload) {
     resultBox.replaceChildren();
     resultBox.hidden = true;
@@ -69,6 +164,7 @@
       appendPoints(resultBox, t("missing", "Missing"), value.missing_points);
       appendPoints(resultBox, t("incorrect", "Incorrect points"), value.incorrect_points);
     }
+    appendRequestDetails(resultBox, value);
     if (Number.isInteger(ratingButtonCount) && ratingButtonCount < 4) {
       const hint = document.createElement("p");
       hint.className = "ai-review__rating-hint";
@@ -92,6 +188,14 @@
     setText('[data-ai-action="submit"]', "submit", "Review answer");
     setText('[data-ai-action="clear"]', "clear", "Clear");
     setText('[data-ai-action="retry"]', "retry", "Try again");
+    setText('[data-ai-action="questioning"]', "learning_questioning", "AI question");
+    setText('[data-ai-action="follow_up"]', "learning_follow_up", "Follow-up");
+    setText('[data-ai-action="explanation"]', "learning_explanation", "Explain");
+    setText('[data-ai-action="original"]', "learning_original", "Original question");
+    for (const action of ["cancel", "hint", "copy", "ask"]) {
+      setText(`[data-ai-action="${action}"]`, "learning_" + action);
+    }
+    for (const label of ["question_mode", "explanation_mode"]) setText(`[data-ai-label="${label}"]`, label);
     if (Object.hasOwn(payload, "rating_button_count")) {
       ratingButtonCount = Number.isInteger(payload.rating_button_count) ? payload.rating_button_count : null;
     }
@@ -105,8 +209,54 @@
       answer.value = "";
       lastAnswer = "";
       clearResult();
+      learning.replaceChildren();
+      learning.hidden = true;
+      visible(generated, false);
+      if (ragStatus) ragStatus.textContent = "";
+      graded = false;
+      awaitingFollowUp = false;
+      busy = false;
+      explanation = "";
+      fillModes(questionMode, ["auto", "rewrite", "reverse", "scenario", "understanding"], payload.learning_question_mode);
+      fillModes(explanationMode, ["brief", "deep", "example", "pitfalls", "comparison", "memory"], payload.learning_explanation_mode);
     }
-    if (payload.status === "ready") status.textContent = t("status_ready", "Enter an answer and request a review.");
+    if (Object.hasOwn(payload, "learning_busy")) busy = payload.learning_busy;
+    if (Object.hasOwn(payload, "learning_graded")) graded = payload.learning_graded;
+    if (Object.hasOwn(payload, "learning_awaiting")) awaitingFollowUp = payload.learning_awaiting;
+    if (Object.hasOwn(payload, "learning_has_hint")) hasHint = payload.learning_has_hint;
+    if (Object.hasOwn(payload, "learning_follow_up_max")) {
+      canFollow = payload.learning_follow_up_enabled && payload.learning_follow_ups < payload.learning_follow_up_max;
+    }
+    if (ragStatus && payload.rag_status) ragStatus.textContent = t("rag_" + payload.rag_status);
+    if (payload.status === "learning_loading") status.textContent = t("learning_loading", "Generating…");
+    else if (payload.status === "learning_complete") {
+      const value = payload.result || {};
+      if (ragStatus && value.rag_status) ragStatus.textContent = t("rag_" + value.rag_status);
+      if (ragStatus && value.conflict_detected) ragStatus.textContent += " " + t("rag_conflict");
+      learning.replaceChildren();
+      explanation = value.explanation || "";
+      if (value.question && payload.feature === "questioning" && generated) {
+        generated.textContent = value.question; generated.hidden = false;
+      } else if (value.question) {
+        const p = document.createElement("p"); p.textContent = value.question; learning.append(p);
+      } else safeMarkdown(learning, explanation);
+      appendRequestDetails(learning, value);
+      learning.hidden = !learning.childElementCount;
+      status.textContent = payload.feature === "follow_up" ? t(value.extended ? "learning_extended" : "learning_follow_up_note") : "";
+      if (["questioning", "follow_up"].includes(payload.feature)) { answer.value = ""; lastAnswer = ""; }
+    } else if (payload.status === "learning_hint") {
+      const hint = document.createElement("p"); hint.textContent = payload.hint; learning.append(hint);
+      learning.hidden = false;
+      status.textContent = t("learning_hint_recorded");
+    } else if (payload.status === "learning_original") {
+      visible(generated, false); learning.replaceChildren(); learning.hidden = true;
+      explanation = ""; answer.value = ""; lastAnswer = "";
+      status.textContent = t("status_ready");
+    } else if (payload.status === "learning_cancelled") {
+      status.textContent = t("learning_cancelled");
+      if (ragStatus) ragStatus.textContent = "";
+    }
+    else if (payload.status === "ready") status.textContent = t("status_ready", "Enter an answer and request a review.");
     else if (payload.status === "unsupported") status.textContent = payload.error
       ? t(`error_${payload.error}`, t("status_unsupported", "This card is not supported."))
       : t("status_unsupported", "This card is not supported.");
@@ -114,7 +264,9 @@
       status.textContent = t("status_loading", "Reviewing…");
       clearResult();
     } else if (payload.status === "complete") {
+      graded = true;
       const value = payload.result;
+      if (ragStatus && value.rag_status) ragStatus.textContent = t("rag_" + value.rag_status);
       status.textContent = format(t("status_complete", "Suggested rating: {rating} / 4"), { rating: value.rating });
       displayedResult = value;
       displayOptions = payload;
@@ -122,17 +274,34 @@
       retry.hidden = false;
     } else if (payload.status === "error") {
       status.textContent = t(`error_${payload.error}`, t("error", "Request failed."));
-      retry.hidden = false;
+      if (payload.error === "question_not_equivalent") visible(generated, false);
+      if (payload.feature && ragStatus && !payload.rag_status) ragStatus.textContent = "";
+      if (!payload.feature) retry.hidden = false;
     }
     if (payload.status === "rating_buttons" && displayedResult) {
       renderResult(displayedResult, displayOptions);
     }
+    visible(button("cancel"), busy);
+    visible(button("hint"), hasHint);
+    visible(button("copy"), Boolean(explanation));
+    visible(button("ask"), Boolean(explanation));
+    visible(learningActions, hasHint || Boolean(explanation));
+    for (const action of ["questioning", "explanation", "submit", "retry", "ask"]) setDisabled(action, busy);
+    setDisabled("follow_up", busy || !graded || !canFollow || awaitingFollowUp);
+  }
+  function sendLearning(feature, response = "", mode = "") {
+    if (!isEnabled || !Number.isInteger(cardId) || typeof sessionId !== "string") return;
+    pycmd("ai-review:learn:" + JSON.stringify({card_id: cardId, session_id: sessionId, feature, response, mode}));
   }
   function submit(event) {
     if (event && !event.isTrusted) return;
-    if (!isEnabled || !Number.isInteger(cardId) || typeof sessionId !== "string") return;
+    if (!isEnabled || busy || !Number.isInteger(cardId) || typeof sessionId !== "string") return;
     const value = answer.value.trim();
     if (!value) { answer.focus(); return; }
+    if (awaitingFollowUp) {
+      sendLearning("follow_up_feedback", value);
+      return;
+    }
     lastAnswer = value;
     status.textContent = t("status_loading", "Reviewing…");
     clearResult();
@@ -143,6 +312,28 @@
     if (!event.isTrusted) return;
     const action = event.target.closest("[data-ai-action]")?.dataset.aiAction;
     if (action === "submit") submit(event);
+    else if (["questioning", "follow_up", "explanation"].includes(action)) {
+      if (!isEnabled || !Number.isInteger(cardId) || typeof sessionId !== "string") return;
+      if (busy) return;
+      if (action === "follow_up" && (!graded || !canFollow || awaitingFollowUp)) {
+        status.textContent = t("learning_follow_up_unavailable", "Grade an answer first; at most two follow-ups are available.");
+        return;
+      }
+      if (action === "explanation" && !graded && !window.confirm(t("learning_spoiler", "This explanation may reveal the answer. Continue?"))) return;
+      sendLearning(action, "", action === "questioning" ? questionMode?.value : explanationMode?.value);
+    } else if (action === "original") {
+      sendLearning("original");
+    } else if (action === "cancel" || action === "hint") {
+      sendLearning(action);
+    } else if (action === "copy" && explanation) {
+      const copy = document.createElement("textarea");
+      copy.value = explanation; panel.append(copy); copy.select();
+      const copied = document.execCommand("copy"); copy.remove();
+      status.textContent = t(copied ? "learning_copied" : "learning_copy_failed");
+    } else if (action === "ask" && explanation && !busy) {
+      if (!answer.value.trim()) { status.textContent = t("learning_type_question"); answer.focus(); return; }
+      sendLearning("explanation", answer.value, explanationMode?.value);
+    }
     else if (action === "clear") {
       answer.value = "";
       lastAnswer = "";

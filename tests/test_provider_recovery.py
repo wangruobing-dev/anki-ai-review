@@ -88,7 +88,7 @@ def test_t14_timeout_is_background_error_and_retry_works(mock_server):
         assert not mock_server.release.is_set()
         assert states[-1]["status"] == "loading"
         manager.finish(0)
-        assert states[-1] == {"status": "error", "error": "timeout"}
+        assert states[-1]["status"] == "error" and states[-1]["error"] == "timeout"
         mock_server.release.set()
         mock_server.mode = "valid"
         assert request(session)
@@ -105,7 +105,7 @@ def test_t15_invalid_json_then_user_retry_succeeds(mock_server):
     try:
         assert request(session)
         manager.finish(0)
-        assert states[-1] == {"status": "error", "error": "invalid_response"}
+        assert states[-1]["status"] == "error" and states[-1]["error"] == "invalid_response"
         assert mock_server.count == 1
         mock_server.mode = "valid"
         assert request(session)

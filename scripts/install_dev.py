@@ -11,7 +11,7 @@ def main():
     target = args.test_addons_dir.resolve() / "ai_review"
     if target.exists():
         parser.error("target already exists; refusing to overwrite")
-    package = build(Path(__file__).resolve().parents[1] / "dist" / "ai-review-1.0.1.ankiaddon")
+    package = build(Path(__file__).resolve().parents[1] / "dist" / "ai-review-1.1.0.ankiaddon")
     target.mkdir(parents=True)
     with zipfile.ZipFile(package) as archive: archive.extractall(target)
     print(target)

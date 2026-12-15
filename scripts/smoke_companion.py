@@ -5,8 +5,7 @@ from pathlib import Path
 import traceback
 
 from aqt import gui_hooks, mw
-from aqt.qt import QApplication, QComboBox, QDialog, QLabel, QListWidget, QPlainTextEdit, QPushButton, QTabWidget, QTimer, Qt
-from PyQt6.QtTest import QTest
+from aqt.qt import QApplication, QCheckBox, QComboBox, QDialog, QLabel, QListWidget, QPlainTextEdit, QPushButton, QTabWidget, QTimer, Qt
 
 base = Path(os.environ["AI_REVIEW_SMOKE_BASE"]).resolve()
 report = base / "smoke-result.json"
@@ -82,8 +81,9 @@ def test_connection_then_close(attempt=0):
         from ai_review.ui.settings import load_locale
         labels = load_locale("en-US")
         tabs.setCurrentIndex(tab_by_name(tabs, labels["grading"])[0])
-        prompt = dialog.findChild(QPlainTextEdit)
-        reset_prompt = next((item for item in dialog.findChildren(QPushButton) if item.text() == "Restore default grading prompt"), None)
+        grading = tabs.currentWidget()
+        prompt = grading.findChild(QPlainTextEdit)
+        reset_prompt = next((item for item in grading.findChildren(QPushButton) if item.text() == labels["restore_prompt"]), None)
         if prompt is None or reset_prompt is None:
             return fail(RuntimeError("grading prompt restore control missing"))
         prompt.setPlainText("SMOKE-CUSTOM-PROMPT")
@@ -95,6 +95,29 @@ def test_connection_then_close(attempt=0):
         result["about_help"] = any("github.com/wangruobing-dev/anki-ai-review" in value and "AGPL-3.0-or-later" in value for value in about) and any("getting started" in value.lower() for value in about)
         if not result["prompt_reset"] or not result["about_help"]:
             return fail(RuntimeError("prompt restore or About help check failed"))
+        for label in ("learning_title", "knowledge_title", "rag_settings", "reasoning_title"):
+            tab_by_name(tabs, labels[label])
+        result["learning_tabs"] = True
+        from ai_review.ui.knowledge import _TEXT
+        _, knowledge = tab_by_name(tabs, labels["knowledge_title"])
+        embed_consent = next((box for box in knowledge.findChildren(QCheckBox)
+                              if box.text() == _TEXT["en-US"]["embedding_consent"]), None)
+        result["embedding_consent_independent"] = (embed_consent is not None and not embed_consent.isChecked()
+                                                  and not knowledge.config_updates()["knowledge_embedding"]["allow_upload"])
+        if not result["embedding_consent_independent"]:
+            return fail(RuntimeError("chat permission changed Embedding permission"))
+        create_library = next((b for b in knowledge.findChildren(QPushButton)
+                               if b.text() == _TEXT["en-US"]["new"]), None)
+        if create_library is None:
+            return fail(RuntimeError("knowledge base creation control missing"))
+        original_ids = {row["library_id"] for row in knowledge.knowledge_store.list_libraries()}
+        create_library.click()
+        added_ids = {row["library_id"] for row in knowledge.knowledge_store.list_libraries()} - original_ids
+        result["knowledge_library_created"] = len(added_ids) == 1
+        for library_id in added_ids:
+            knowledge.knowledge_store.delete_library(library_id)
+        if not result["knowledge_library_created"]:
+            return fail(RuntimeError("knowledge base creation did not persist"))
         tabs.setCurrentIndex(tab_by_name(tabs, labels["connection"])[0])
         button = next((item for item in dialog.findChildren(QPushButton) if "Test connection" in item.text()), None)
         if button is None:
@@ -157,9 +180,15 @@ def start_review():
         if not result["auto_multifield"]:
             raise RuntimeError("automatic multi-field extraction failed: " + automatic.reason)
         settings = mw.addonManager.getConfig("ai_review")
-        settings.update({"enabled": True, "expanded": True, "base_url": "http://127.0.0.1:" + os.environ["AI_REVIEW_MOCK_PORT"] + "/v1", "model": "smoke", "api_key": "", "language": "en-US"})
+        settings.update({"enabled": True, "expanded": True, "base_url": "http://127.0.0.1:" + os.environ["AI_REVIEW_MOCK_PORT"] + "/v1", "model": "smoke", "api_key": "", "language": "en-US",
+                         "learning": {"allow_hints": True}, "knowledge": {"enabled": True, "remote_context_consent": True}})
         mw.addonManager.writeConfig("ai_review", settings)
         import ai_review
+        from ai_review.core.knowledge import KnowledgeStore
+        store = KnowledgeStore(ai_review._controller.knowledge_db_path)
+        store.create_library("smoke")
+        store.import_text("smoke", source_key="smoke.md", title="SMOKE-KNOWLEDGE",
+                          text="SMOKE-ANSWER is the answer to the synthetic smoke question.")
         ai_review._controller.settings_saved(settings)
         actions = [a for a in mw.form.menuTools.actions() if "AI Review" in a.text()]
         result["menu"] = bool(actions)
@@ -198,20 +227,62 @@ def poll_panel(attempt=0):
       return JSON.stringify({status:p.querySelector('[data-ai-status]')?.textContent, answer:t.value, hidden:p.hidden, js_loaded:!!window.AIReview}); })()"""
     def checked(value):
         if value == "ready":
-            web = mw.reviewer.web
-            widget = QApplication.focusWidget() or web
-            QTest.keyClick(widget, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+            import ai_review
+            session = ai_review._controller.session
+            packet = json.dumps({"card_id": session.card_id, "session_id": session.session_id, "answer": "SMOKE-ANSWER"})
+            mw.reviewer.web.eval("pycmd(" + json.dumps("ai-review:submit:" + packet) + ")")
             result["panel_input"] = True
         if isinstance(value, str) and value.startswith("{"):
             result["panel_diagnostic"] = json.loads(value)
         if value == "result":
             result["mock_result"] = True
             save()
-            mw.reviewer._showAnswer()
+            learn_bridge("follow_up")
+            QTimer.singleShot(100, lambda: poll_learning("follow_up"))
         else:
             save()
             QTimer.singleShot(250, lambda: poll_panel(attempt + 1))
     mw.reviewer.web.evalWithCallback(js, checked)
+
+
+def learn_bridge(feature, response=""):
+    import ai_review
+    session = ai_review._controller.session
+    message = "ai-review:learn:" + json.dumps({"card_id": session.card_id, "session_id": session.session_id,
+                                               "feature": feature, "response": response})
+    mw.reviewer.web.eval("pycmd(" + json.dumps(message) + ")")
+
+
+def poll_learning(step, attempt=0):
+    if attempt > 40:
+        return fail(RuntimeError("learning step did not complete: " + step))
+    checks = {
+        "follow_up": "p.querySelector('[data-ai-learning]').textContent.includes('SMOKE-FOLLOW-UP')",
+        "hint": "p.querySelector('[data-ai-learning]').textContent.includes('SMOKE-HINT')",
+        "follow_up_feedback": "p.querySelector('[data-ai-learning]').textContent.includes('SMOKE-FOLLOW-UP-FEEDBACK') && p.querySelector('[data-ai-result]').textContent.includes('SMOKE-MOCK-RESULT')",
+        "generated_question": "p.querySelector('[data-ai-question]').textContent.includes('SMOKE-GENERATED-QUESTION')",
+        "rag_explanation": "p.querySelector('[data-ai-learning] h4')?.textContent === 'SMOKE-EXPLANATION' && !!p.querySelector('[data-ai-learning] table') && p.querySelector('[data-ai-learning] details')?.textContent.includes('SMOKE-KNOWLEDGE') && p.querySelector('[data-ai-learning] img') === null",
+    }
+    next_step = {"follow_up": ("hint", "hint", ""),
+                 "hint": ("follow_up_feedback", "follow_up_feedback", "SMOKE-SECOND-ANSWER"),
+                 "follow_up_feedback": ("generated_question", "questioning", ""),
+                 "generated_question": ("rag_explanation", "explanation", "SMOKE-ASK")}
+
+    def checked(value):
+        if value is not True:
+            QTimer.singleShot(150, lambda: poll_learning(step, attempt + 1))
+            return
+        result[step] = True
+        save()
+        if step == "rag_explanation":
+            mw.reviewer._showAnswer()
+            return
+        following, feature, response = next_step[step]
+        learn_bridge(feature, response)
+        QTimer.singleShot(150, lambda: poll_learning(following))
+
+    mw.reviewer.web.evalWithCallback("(() => {const p=document.querySelector('#ai-review-panel'); return !!p && Boolean("
+                                     + checks[step] + ");})()", checked)
 
 def on_question(card):
     global question_count

@@ -22,7 +22,15 @@
 .ai-review__enabled { display: inline-flex; align-items: center; gap: 0.4em; font-size: 0.9em; }
 .ai-review__content { padding-top: 0.7em; }
 .ai-review textarea { box-sizing: border-box; display: block; width: 100%; min-height: 5em; resize: vertical; padding: 0.65em; border: 1px solid var(--ai-review-border); border-radius: 6px; background: var(--canvas, Canvas); }
-.ai-review__actions { margin-top: 0.5em; }
+.ai-review__actions { margin-top: 0.5em; flex-wrap: wrap; }
+.ai-review button:disabled { opacity: 0.6; cursor: default; }
+.ai-review select { max-width: 100%; font: inherit; color: inherit; background: var(--canvas, Canvas); }
+.ai-review [data-ai-rag]:empty { display: none; }
+.ai-review [data-ai-question] { font-weight: 600; margin: 0.8em 0; }
+.ai-review [data-ai-learning], .ai-review [data-ai-question] { overflow-wrap: anywhere; }
+.ai-review [data-ai-learning] pre { overflow-x: auto; }
+.ai-review [data-ai-learning] table { border-collapse: collapse; }
+.ai-review [data-ai-learning] th, .ai-review [data-ai-learning] td { border: 1px solid var(--ai-review-border); padding: 0.3em 0.5em; }
 .ai-review__actions button, .ai-review [data-ai-action="retry"] { padding: 0.35em 0.8em; border: 1px solid var(--ai-review-border); border-radius: 5px; background: transparent; }
 .ai-review__status { min-height: 1.4em; margin: 0.55em 0 0; }
 .ai-review__result { border-top: 1px solid var(--ai-review-border); margin-top: 0.65em; padding-top: 0.65em; overflow-wrap: anywhere; }

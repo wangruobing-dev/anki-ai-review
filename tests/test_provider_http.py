@@ -37,6 +37,18 @@ def test_grade_and_connection(server):
     assert server.last_path == "/v1/chat/completions"
     assert test_connection(config(server)) >= 0
 
+
+def test_reasoning_effort_sent_only_when_explicitly_enabled(server):
+    cfg = config(server)
+    test_connection(cfg)
+    assert "reasoning_effort" not in server.last_request
+    cfg["reasoning"] = {"enabled": True, "default": "high", "supported_levels": ["high"]}
+    test_connection(cfg)
+    assert server.last_request["reasoning_effort"] == "high"
+    cfg["reasoning"]["features"] = {"grading": "default"}
+    test_connection(cfg)
+    assert "reasoning_effort" not in server.last_request
+
 def test_provider_http_error_redacted(server):
     Handler.status = 401
     with pytest.raises(ProviderError) as error:
@@ -127,3 +139,90 @@ def test_deepseek_balance_error_is_specific(monkeypatch):
         with pytest.raises(ProviderError) as exc:
             provider.test_connection({"base_url": host, "model": "deepseek-flash"})
         assert exc.value.code == expected and "private detail" not in str(exc.value)
+
+
+def reasoning_config(**options):
+    return {"base_url": "https://example.com/v1", "model": "fake", "max_tokens": 512, "top_p": 0.8,
+            "reasoning": {"enabled": True, "default": "low", "features": {"questioning": "high"},
+                          "supported_levels": ["low", "high"], **options}}
+
+
+def test_connection_checks_selected_feature_and_sampling_parameters(monkeypatch):
+    from ai_review.providers import openai_compatible as provider
+    requests = []
+    class Response:
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def read(self, n): return b'{"choices":[{"message":{"content":"OK"}}]}'
+    class Opener:
+        def open(self, request, timeout):
+            requests.append(json.loads(request.data))
+            return Response()
+    monkeypatch.setattr(provider, "build_opener", lambda *args: Opener())
+    cfg = reasoning_config(sampling="omit_both", token_parameter="max_completion_tokens")
+    result = provider.test_connection(cfg, feature="questioning")
+    assert isinstance(result, float) and result.reasoning_fallback is False
+    assert requests[0]["reasoning_effort"] == "high"
+    assert "temperature" not in requests[0] and "top_p" not in requests[0]
+    assert requests[0]["max_completion_tokens"] == 256 and "max_tokens" not in requests[0]
+
+
+@pytest.mark.parametrize("allow,expected_count,expected", [(False, 1, "unsupported_reasoning_parameter"), (True, 2, "success")])
+def test_explicit_reasoning_rejection_only_retries_with_permission(monkeypatch, allow, expected_count, expected):
+    from urllib.error import HTTPError
+    from io import BytesIO
+    from ai_review.providers import openai_compatible as provider
+    requests = []
+    class Response:
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def read(self, n): return b'{"choices":[{"message":{"content":"OK"}}]}'
+    class Opener:
+        def open(self, request, timeout):
+            requests.append(json.loads(request.data))
+            if len(requests) == 1:
+                body = b'{"error":{"param":"reasoning_effort","code":"unsupported_parameter"}}'
+                raise HTTPError(request.full_url, 400, "bad", {}, BytesIO(body))
+            return Response()
+    monkeypatch.setattr(provider, "build_opener", lambda *args: Opener())
+    if allow:
+        result = provider.test_connection(reasoning_config(allow_fallback=True), report_fallback=True)
+        assert result.reasoning_fallback is True
+        assert "reasoning_effort" not in requests[1]
+    else:
+        with pytest.raises(ProviderError) as exc:
+            provider.test_connection(reasoning_config())
+        assert exc.value.code == expected
+    assert len(requests) == expected_count
+
+
+@pytest.mark.parametrize("status,body", [(400, b'{"error":{"param":"temperature","code":"unsupported_parameter"}}'),
+                                         (401, b'{"error":{"param":"reasoning_effort","code":"unsupported_parameter"}}'),
+                                         (400, b'{"error":{"message":"bad request"}}')])
+def test_other_errors_never_trigger_reasoning_retry(monkeypatch, status, body):
+    from urllib.error import HTTPError
+    from io import BytesIO
+    from ai_review.providers import openai_compatible as provider
+    calls = []
+    class Opener:
+        def open(self, request, timeout):
+            calls.append(1)
+            raise HTTPError(request.full_url, status, "private", {}, BytesIO(body))
+    monkeypatch.setattr(provider, "build_opener", lambda *args: Opener())
+    with pytest.raises(ProviderError): provider.test_connection(reasoning_config(allow_fallback=True))
+    assert len(calls) == 1
+
+
+def test_fallback_requires_caller_to_surface_notice(monkeypatch):
+    from io import BytesIO
+    from urllib.error import HTTPError
+    from ai_review.providers import openai_compatible as provider
+    calls = []
+    class Opener:
+        def open(self, request, timeout):
+            calls.append(1)
+            raise HTTPError(request.full_url, 400, "bad", {}, BytesIO(b'{"error":{"param":"reasoning_effort","code":"unsupported_parameter"}}'))
+    monkeypatch.setattr(provider, "build_opener", lambda *args: Opener())
+    with pytest.raises(ProviderError) as exc:
+        provider.test_connection(reasoning_config(allow_fallback=True))
+    assert exc.value.code == "reasoning_fallback_notice_required" and len(calls) == 1

@@ -19,6 +19,16 @@ The target is Anki 26.8.1 (Python 3.13, Qt 6.11). An isolated Windows GUI flow h
 
 The provider field is a label; the endpoint and model select the service. Supported parameters vary by service. Interface and AI reply languages are separate; `auto` follows Anki’s interface language. The settings window includes a button to restore the default grading prompt and local help on the About tab.
 
+## v1.1.0 local development
+
+Version 1.1.0 is available as a local build. Use `python scripts/build.py` to generate `dist/ai-review-1.1.0.ankiaddon`. The public download above is for v1.0.1.
+
+The review panel offers AI-generated questions, follow-up questions and explanations, with separate learning modes and prompts. Use Anki’s native buttons to choose the rating. Follow-up responses and responses after a hint are recorded separately from the first independent answer. An explanation can reveal the answer before submission.
+
+Reasoning effort can be configured per grading, question generation, follow-up and explanation, or inherited from the default. Parameters are sent only after explicit enablement and selection of supported levels. If a service explicitly rejects the parameter, an optional user-enabled retry may remove it once; a successful fallback must be disclosed. Test each feature against the chosen provider.
+
+In **Knowledge Base**, create a library and import Markdown, TXT, DOCX or text-based PDFs. Then use **Retrieval permissions** to enable RAG and choose which AI features use it. Original-card grading starts with retrieval disabled. Sending chunks or search queries to a remote embedding service and sending retrieved passages to the chat service require separate permissions. Indexes stay on your computer and can be backed up. Keyword search is available if vector search fails. Scanned PDFs require a text layer.
+
 ## Standard-card field mapping
 
 The add-on attempts to detect answers automatically. When a card back contains multiple non-empty fields and the required answer is ambiguous, it reports that it cannot identify the target. In AI Review settings, open **Standard card field mapping**:

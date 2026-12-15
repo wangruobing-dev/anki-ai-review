@@ -42,7 +42,7 @@ function node() { return {hidden:false, checked:false, value:'', textContent:'',
   replaceChildren(){this.children=[]}, append(...xs){this.children.push(...xs)},
   setAttribute(k,v){this.attrs[k]=v}, addEventListener(k,f){this.handlers[k]=f}, focus(){},
   get childElementCount(){return this.children.length}}; }
-const selectors = ['[data-ai-answer]','[data-ai-status]','[data-ai-result]', '[data-ai-action="retry"]', '[data-ai-content]', '[data-ai-action="toggle"]', '[data-ai-action="enabled"]', '[data-ai-label="title"]', '[data-ai-label="enabled"]', '[data-ai-action="submit"]', '[data-ai-action="clear"]'];
+const selectors = ['[data-ai-answer]','[data-ai-learning]','[data-ai-status]','[data-ai-result]', '[data-ai-action="retry"]', '[data-ai-content]', '[data-ai-action="toggle"]', '[data-ai-action="enabled"]', '[data-ai-label="title"]', '[data-ai-label="enabled"]', '[data-ai-action="submit"]', '[data-ai-action="clear"]'];
 const nodes = Object.fromEntries(selectors.map(s=>[s,node()]));
 const panel=node(); panel.querySelector=s=>nodes[s]; panel.contains=()=>true;
 const calls=[]; global.pycmd=x=>calls.push(x); global.window={AIReviewInitialExpanded:false};

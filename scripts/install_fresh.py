@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_PACKAGE = ROOT / "dist" / "ai-review-1.0.1.ankiaddon"
+DEFAULT_PACKAGE = ROOT / "dist" / "ai-review-1.1.0.ankiaddon"
 
 
 def checked_archive(package):
@@ -43,7 +43,7 @@ def checked_archive(package):
         raise ValueError("Package missing required files")
     manifest = json.loads(files["manifest.json"])
     defaults = json.loads(files["config.json"])
-    if (manifest.get("package") != "ai_review" or manifest.get("human_version") != "1.0.1"
+    if (manifest.get("package") != "ai_review" or manifest.get("human_version") != "1.1.0"
             or manifest.get("min_point_version") != 260801):
         raise ValueError("Unexpected package identity or version")
     if not isinstance(defaults, dict) or defaults.get("api_key") != "":
@@ -90,7 +90,7 @@ def install(addons_dir, package=DEFAULT_PACKAGE):
             raise RuntimeError("Anki rejected the staged add-on")
         staged = stage / "ai_review"
         meta = json.loads((staged / "meta.json").read_text(encoding="utf-8"))
-        if (meta.get("human_version") != "1.0.1" or meta.get("min_point_version") != 260801
+        if (meta.get("human_version") != "1.1.0" or meta.get("min_point_version") != 260801
                 or "config" in meta):
             raise RuntimeError("Unexpected staged installation metadata")
         actual = {p.relative_to(staged).as_posix() for p in staged.rglob("*") if p.is_file()}

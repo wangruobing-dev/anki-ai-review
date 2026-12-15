@@ -15,3 +15,5 @@ class CardContext:
     reason: str = ""
     note_type: str = ""
     template: str = ""
+    deck: str = ""
+    tags: tuple[str, ...] = ()

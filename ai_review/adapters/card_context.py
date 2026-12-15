@@ -285,6 +285,67 @@ def _preview_typed_cloze(card: "Card", notetype: dict, template: dict, field: st
     return rendered_html(output.question_text)
 
 
+def _enhanced_cloze_template(notetype: dict, template: dict, fields: dict[str, str]) -> bool:
+    """Recognize only the known Enhanced Cloze template and its hidden sources."""
+    if notetype.get("name") != "Enhanced Cloze 2.1 v2" or template.get("name") != "Enhanced Cloze":
+        return False
+    source = template.get("qfmt", "")
+    if not isinstance(source, str) or not re.search(
+        r"\bvar\s+revealPseudoClozesByDefault\s*=\s*false\s*;?", source
+    ):
+        return False
+    if any(marker not in source for marker in ("genuine-cloze", "pseudo-cloze", "enhancedClozesMain")):
+        return False
+    if "Content" not in fields or "Cloze99" not in fields or fields["Cloze99"].strip():
+        return False
+    tree = rendered_html(source)
+    all_nodes = list(elements(tree, include_hidden=True))
+    visible = [node for node in elements(tree) if node.attrs.get("id") == "enhanced-clozes"]
+    if len(visible) != 1 or len([n for n in all_nodes if n.attrs.get("id") == "enhanced-clozes"]) != 1:
+        return False
+    sources = [node for node in all_nodes if node.attrs.get("id") == "enhanced-cloze-content"]
+    edit = [node for node in all_nodes if node.attrs.get("id") == "edit-clozes"]
+    def placeholder(node: Element, expression: str) -> bool:
+        return node.hidden and all(isinstance(child, str) for child in node.children) and bool(
+            re.fullmatch(r"\s*{{\s*" + expression + r"\s*}}\s*", "".join(node.children))
+        )
+    if len(sources) != 1 or not placeholder(sources[0], "Content"):
+        return False
+    if len(edit) != 1 or not placeholder(edit[0], r"edit\s*:\s*cloze\s*:\s*Content"):
+        return False
+    return (any(placeholder(node, r"cloze\s*:\s*Content") for node in all_nodes)
+            and any(placeholder(node, r"cloze\s*:\s*Cloze99") for node in all_nodes))
+
+
+def _enhanced_cloze_content_supported(content: str, ordinal: int) -> bool:
+    """Accept only unnested single-number clozes the known template can render."""
+    if not 1 <= ordinal <= 500:
+        return False
+    # Match the template's single-number, non-greedy pattern. Compare every
+    # cloze-like opening, so nested and non-standard forms cannot be ignored.
+    pattern = re.compile(r"{{c(\d+)::(.*?)(?:::(.*?))?}}", re.DOTALL)
+    matches = list(pattern.finditer(content))
+    openings = [match.start() for match in re.finditer(r"{{\s*[cC]", content)]
+    if not matches or openings != [match.start() for match in matches]:
+        return False
+    raw_numbers = [match.group(1) for match in matches]
+    if any(number.startswith("0") or len(number) > 3 for number in raw_numbers):
+        return False
+    numbers = [int(number) for number in raw_numbers]
+    return all(1 <= number <= 500 for number in numbers) and ordinal in numbers
+
+
+def _enhanced_cloze_question(preview: Element) -> str:
+    """Keep current hints while hiding answers of all other numbered clozes."""
+    def masked(node: Element | str) -> Element | str:
+        if isinstance(node, str):
+            return node
+        if node.tag == "span" and "cloze-inactive" in node.classes and "data-ordinal" in node.attrs:
+            return "[…]"
+        return Element(node.tag, node.attrs, [masked(child) for child in node.children])
+    return plain_text(masked(preview))
+
+
 def _extract(card: "Card", result: CardContext, field_mappings: dict | None) -> CardContext:
     notetype = card.note_type()
     template = card.template()
@@ -300,15 +361,30 @@ def _extract(card: "Card", result: CardContext, field_mappings: dict | None) -> 
     result = replace(result, question=question)
     if has_media(front) or _audio(render.question_av_tags) or AUDIO_MARKER.search(question_html):
         return replace(result, reason="media_required")
+    enhanced = False
+    if notetype["type"] == MODEL_CLOZE:
+        fields = dict(card.note().items())
+        enhanced = _enhanced_cloze_template(notetype, template, fields)
+        if enhanced:
+            if not _enhanced_cloze_content_supported(fields["Content"], result.ord + 1):
+                return replace(result, reason="ambiguous_answer")
+            preview = _preview_typed_cloze(card, notetype, template, "Content")
+            if has_media(preview) or AUDIO_MARKER.search(fields["Content"]):
+                return replace(result, reason="media_required")
+            question = _enhanced_cloze_question(preview)
+            result = replace(result, question=question)
     if not question:
         return replace(result, reason="ambiguous_answer")
 
     targets: tuple[str, ...] = ()
     context = ""
     if notetype["type"] == MODEL_CLOZE:
-        targets, context = extract_cloze_targets(front, result.ord + 1)
+        targets, context = extract_cloze_targets(preview if enhanced else front, result.ord + 1)
+        if enhanced:
+            # Other ordinals are masked by the known template's default behavior.
+            context = ""
         has_cloze_mask = any("data-cloze" in node.attrs for node in elements(front))
-        if not has_cloze_mask and TYPE_ANSWER.search(question_html):
+        if not enhanced and not has_cloze_mask and TYPE_ANSWER.search(question_html):
             prefix, field = _typed_field(question_html, dict(card.note().items()))
             if prefix == "cloze" and field:
                 preview = _preview_typed_cloze(card, notetype, template, field)
@@ -336,7 +412,7 @@ def _extract(card: "Card", result: CardContext, field_mappings: dict | None) -> 
     if not targets or not all(targets):
         return replace(result, reason="ambiguous_answer")
 
-    supplementary = (
+    supplementary = () if enhanced else (
         plain_text(node) for node in elements(back) if CONTEXT_MARKER in node.attrs
     )
     context = "\n".join(dict.fromkeys(
