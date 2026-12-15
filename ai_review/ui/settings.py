@@ -40,15 +40,34 @@ DEFAULT_CONFIG = {
     "knowledge_embedding": {},
     "knowledge_retrieval": {},
     "learning": {},
+    "panel_mode": "floating",
+    "panel_layout": {"x": 24, "y": 80, "width": 420, "height": 520, "opacity": 0.95},
 }
 
 _ENUMS = {
     "language": {"auto", "zh-CN", "en-US"},
     "reply_language": {"zh-CN", "en-US"},
     "strictness": {"normal", "strict", "lenient"},
+    "panel_mode": {"floating", "bottom"},
 }
 _BOOLEANS = {"enabled", "expanded", "show_explanation", "show_missing", "debug"}
 _STRINGS = {"shortcut", "provider", "base_url", "api_key", "model", "prompt"}
+_PANEL_LAYOUT_RANGES = {
+    "x": (0, 10000), "y": (0, 10000),
+    "width": (240, 2000), "height": (160, 2000),
+    "opacity": (0.2, 1.0),
+}
+
+
+def normalize_panel_layout(value):
+    """Bound the floating window geometry; unknown or unsafe values keep defaults."""
+    source = value if isinstance(value, dict) else {}
+    result = dict(DEFAULT_CONFIG["panel_layout"])
+    for key, (low, high) in _PANEL_LAYOUT_RANGES.items():
+        candidate = source.get(key)
+        if type(candidate) in (int, float) and low <= candidate <= high:
+            result[key] = candidate if key == "opacity" else int(candidate)
+    return result
 
 
 def normalize_config(value):
@@ -80,6 +99,7 @@ def normalize_config(value):
     if isinstance(retrieval, dict):
         result["knowledge_retrieval"] = deepcopy(retrieval)
     result["learning"] = learning_options(source)
+    result["panel_layout"] = normalize_panel_layout(source.get("panel_layout"))
     ranges = {"temperature": (0.0, 2.0), "max_tokens": (1, 131072), "timeout": (1, 600)}
     for key, (low, high) in ranges.items():
         candidate = source.get(key)
@@ -208,6 +228,27 @@ def open_settings(mw, addon_module, on_saved=None, review_session=None, knowledg
     general.addRow(expanded)
     shortcut = QLineEdit(config["shortcut"])
     general.addRow(text["shortcut"], shortcut)
+    panel_mode = QComboBox()
+    for key in ("floating", "bottom"):
+        panel_mode.addItem(text["panel_mode_" + key], key)
+    panel_mode.setCurrentIndex(max(0, panel_mode.findData(config["panel_mode"])))
+    general.addRow(text["panel_mode"], panel_mode)
+    panel_layout = config["panel_layout"]
+    panel_spins = {}
+    for key, low, high in (("x", 0, 10000), ("y", 0, 10000), ("width", 240, 2000), ("height", 160, 2000)):
+        spin = QSpinBox()
+        spin.setRange(low, high)
+        spin.setValue(panel_layout[key])
+        general.addRow(text["panel_" + key], spin)
+        panel_spins[key] = spin
+    panel_opacity = QDoubleSpinBox()
+    panel_opacity.setRange(0.2, 1.0)
+    panel_opacity.setSingleStep(0.05)
+    panel_opacity.setValue(panel_layout["opacity"])
+    general.addRow(text["panel_opacity"], panel_opacity)
+    panel_hint = QLabel(text["panel_layout_hint"])
+    panel_hint.setWordWrap(True)
+    general.addRow(panel_hint)
 
     connection = form_tab("connection")
     provider = QLineEdit(config["provider"])
@@ -559,6 +600,9 @@ def open_settings(mw, addon_module, on_saved=None, review_session=None, knowledg
             "enabled": enabled.isChecked(), "language": language.currentData(),
             "reply_language": reply_language.currentData(), "expanded": expanded.isChecked(),
             "shortcut": shortcut.text(), "provider": provider.text(),
+            "panel_mode": panel_mode.currentData(),
+            "panel_layout": {**{key: spin.value() for key, spin in panel_spins.items()},
+                             "opacity": panel_opacity.value()},
             "base_url": base_url.text(), "api_key": api_key.text(), "model": model.text(),
             "prompt": stored_prompt(prompt.toPlainText()), "strictness": strictness.currentData(),
             "show_explanation": show_explanation.isChecked(), "show_missing": show_missing.isChecked(),
@@ -630,6 +674,10 @@ def open_settings(mw, addon_module, on_saved=None, review_session=None, knowledg
         reply_language.setCurrentIndex(max(0, reply_language.findData(defaults["reply_language"])))
         expanded.setChecked(defaults["expanded"])
         shortcut.setText(defaults["shortcut"])
+        panel_mode.setCurrentIndex(max(0, panel_mode.findData(defaults["panel_mode"])))
+        for key, spin in panel_spins.items():
+            spin.setValue(defaults["panel_layout"][key])
+        panel_opacity.setValue(defaults["panel_layout"]["opacity"])
         provider.setText(defaults["provider"])
         base_url.clear()
         api_key.clear()

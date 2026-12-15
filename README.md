@@ -7,6 +7,7 @@ AI Review is a desktop add-on that suggests a rating for a written answer. The l
 - Semantic answer assessment with suggested Anki ratings; you choose the final rating.
 - Current-target detection for supported standard and Cloze cards, including multiple blanks with the same number.
 - Configurable field mappings, grading prompt, interface language and AI reply language.
+- Floating review panel by default: drag the header to move, drag the corner to resize, and set exact position, size and opacity in settings; the legacy card-bottom panel remains an option.
 - OpenAI-compatible services, including DeepSeek, and a connection test.
 
 ## Installation and setup

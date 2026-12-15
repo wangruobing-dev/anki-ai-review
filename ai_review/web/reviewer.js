@@ -32,6 +32,74 @@
   let canFollow = true;
   let hasHint = false;
   let explanation = "";
+  let layout = {mode: "bottom", x: 24, y: 80, width: 420, height: 520, opacity: 0.95, ...(window.AIReviewLayout || {})};
+  const header = panel.querySelector(".ai-review__header");
+  let resizeHandle = panel.querySelector(".ai-review__resize");
+  if (!resizeHandle && typeof document.createElement === "function") {
+    resizeHandle = document.createElement("div");
+    resizeHandle.className = "ai-review__resize";
+    panel.append(resizeHandle);
+  }
+
+  function clamp(value, low, high) { return Math.min(high, Math.max(low, value)); }
+  function viewport() {
+    return {
+      w: Number.isFinite(window.innerWidth) ? window.innerWidth : 1280,
+      h: Number.isFinite(window.innerHeight) ? window.innerHeight : 800,
+    };
+  }
+  function syncFloatingHeight() {
+    if (layout.mode !== "floating" || !panel.style) return;
+    panel.style.height = content.hidden ? "auto" : layout.height + "px";
+  }
+  function applyLayout(next) {
+    if (next && typeof next === "object") layout = {...layout, ...next};
+    const floating = layout.mode === "floating";
+    panel.setAttribute("data-ai-mode", floating ? "floating" : "bottom");
+    if (!panel.style) return;
+    if (!floating) {
+      panel.style.left = panel.style.top = panel.style.width = panel.style.height = panel.style.opacity = "";
+      return;
+    }
+    const vp = viewport();
+    layout.x = clamp(Math.round(layout.x), 0, Math.max(0, vp.w - 120));
+    layout.y = clamp(Math.round(layout.y), 0, Math.max(0, vp.h - 60));
+    layout.width = clamp(Math.round(layout.width), 240, Math.max(240, vp.w));
+    layout.height = clamp(Math.round(layout.height), 160, Math.max(160, vp.h));
+    layout.opacity = clamp(Number(layout.opacity) || 0.95, 0.2, 1);
+    panel.style.left = layout.x + "px";
+    panel.style.top = layout.y + "px";
+    panel.style.width = layout.width + "px";
+    panel.style.opacity = String(layout.opacity);
+    syncFloatingHeight();
+  }
+  function persistLayout() {
+    pycmd("ai-review:layout:" + JSON.stringify({
+      x: layout.x, y: layout.y, width: layout.width, height: layout.height, opacity: layout.opacity,
+    }));
+  }
+  function dragStart(event, kind) {
+    if (!event.isTrusted || layout.mode !== "floating") return;
+    if (kind === "move" && event.target && event.target.closest && event.target.closest("button, input, select, label, a")) return;
+    const startX = event.clientX, startY = event.clientY;
+    const base = {...layout};
+    const move = (ev) => {
+      const dx = ev.clientX - startX, dy = ev.clientY - startY;
+      if (kind === "move") { layout.x = base.x + dx; layout.y = base.y + dy; }
+      else { layout.width = base.width + dx; layout.height = base.height + dy; }
+      applyLayout(null);
+    };
+    const up = () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", up);
+      persistLayout();
+    };
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", up);
+    event.preventDefault();
+  }
+  if (header && header.addEventListener) header.addEventListener("pointerdown", (event) => dragStart(event, "move"));
+  if (resizeHandle && resizeHandle.addEventListener) resizeHandle.addEventListener("pointerdown", (event) => dragStart(event, "resize"));
 
   function button(action) { return panel.querySelector(`[data-ai-action="${action}"]`); }
   function visible(node, show) { if (node) node.hidden = !show; }
@@ -181,8 +249,12 @@
       enabledSwitch.checked = isEnabled;
       panel.hidden = false;
       if (!isEnabled) content.hidden = true;
+      syncFloatingHeight();
     }
     if (typeof payload.shortcut === "string") shortcut = payload.shortcut;
+    if (payload.panel_mode !== undefined || payload.panel_layout !== undefined) {
+      applyLayout({mode: payload.panel_mode ?? layout.mode, ...(payload.panel_layout || {})});
+    }
     setText('[data-ai-label="title"]', "title", "AI Review");
     setText('[data-ai-label="enabled"]', "enabled", "Enabled");
     setText('[data-ai-action="submit"]', "submit", "Review answer");
@@ -204,6 +276,7 @@
     if (newSession) {
       content.hidden = !isEnabled || payload.expanded === false;
       toggle.setAttribute("aria-expanded", String(!content.hidden));
+      syncFloatingHeight();
       cardId = payload.card_id;
       sessionId = payload.session_id;
       answer.value = "";
@@ -349,6 +422,7 @@
       const expanded = content.hidden;
       content.hidden = !expanded;
       toggle.setAttribute("aria-expanded", String(expanded));
+      syncFloatingHeight();
     }
   });
   enabledSwitch.addEventListener("change", (event) => {
@@ -378,6 +452,7 @@
 
   window.AIReview = Object.freeze({ receive: paint });
   content.hidden = !(window.AIReviewInitialExpanded ?? true);
+  applyLayout(null);
   enabledSwitch.checked = true;
   setText('[data-ai-label="title"]', "title", "AI Review");
   setText('[data-ai-action="submit"]', "submit", "Review answer");

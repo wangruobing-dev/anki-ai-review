@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from ..core.session import ReviewSession, future_outcome
-from ..ui.settings import load_locale, normalize_config, open_settings
+from ..ui.settings import load_locale, normalize_config, normalize_panel_layout, open_settings
 
 
 class ReviewerController:
@@ -45,6 +45,9 @@ class ReviewerController:
         path = getattr(self, "knowledge_db_path", None)
         return {**self.config, "knowledge_db_path": str(path)} if path else self.config
 
+    def _panel_layout(self):
+        return {"mode": self.config["panel_mode"], **self.config["panel_layout"]}
+
     def _dispatch(self, task, done):
         return self.mw.taskman.run_in_background(task, lambda future: done(future_outcome(future)))
 
@@ -64,7 +67,11 @@ class ReviewerController:
         web_content.js.append(f"/_addons/{package}/web/reviewer.js")
         locale_data = json.dumps(self.locale(), ensure_ascii=False, separators=(",", ":"))
         expanded = "true" if self.config["expanded"] else "false"
-        web_content.head += f"<script>window.AIReviewLocale={locale_data};window.AIReviewInitialExpanded={expanded};</script>"
+        layout_data = json.dumps(self._panel_layout(), ensure_ascii=False, separators=(",", ":"))
+        web_content.head += (
+            f"<script>window.AIReviewLocale={locale_data};window.AIReviewInitialExpanded={expanded};"
+            f"window.AIReviewLayout={layout_data};</script>"
+        )
         web_content.body += (
             '<section id="ai-review-panel" class="ai-review" aria-live="polite">'
             '<header class="ai-review__header">'
@@ -129,6 +136,8 @@ class ReviewerController:
             "show_missing": self.config["show_missing"],
             "shortcut": self.config["shortcut"],
             "rating_button_count": self.rating_button_count,
+            "panel_mode": self.config["panel_mode"],
+            "panel_layout": self.config["panel_layout"],
         }
         payload = json.dumps(display_state, ensure_ascii=False, separators=(",", ":"))
         web.eval(f"window.AIReview && window.AIReview.receive({payload});")
@@ -159,6 +168,19 @@ class ReviewerController:
             updated["enabled"] = message.endswith(":1")
             self.mw.addonManager.writeConfig(self.addon_name, updated)
             self.settings_saved(updated)
+            return (True, None)
+        layout_prefix = "ai-review:layout:"
+        if message.startswith(layout_prefix):
+            try:
+                payload = json.loads(message[len(layout_prefix):])
+            except (TypeError, ValueError):
+                return (True, None)
+            # Only geometry keys are accepted; out-of-range values fall back to defaults.
+            if isinstance(payload, dict) and set(payload) <= {"x", "y", "width", "height", "opacity"}:
+                updated = dict(self.config)
+                updated["panel_layout"] = normalize_panel_layout({**self.config["panel_layout"], **payload})
+                self.mw.addonManager.writeConfig(self.addon_name, updated)
+                self.settings_saved(updated)
             return (True, None)
         prefix = "ai-review:submit:"
         if not message.startswith(prefix):

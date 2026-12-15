@@ -2,6 +2,7 @@
 
 ## 1.1.0 — Unreleased
 
+- Added a floating review panel as the default display mode, with draggable header, resizable corner and configurable position, size and opacity; the legacy card-bottom panel remains available as an option.
 - Added AI-generated questions, follow-up questions, Markdown explanations and separate prompts for each activity.
 - Added local knowledge libraries, document import, keyword and vector retrieval, verified reference IDs and independent upload permissions.
 - Added opt-in reasoning effort per feature and explicit reporting when a service requires a retry with default reasoning.

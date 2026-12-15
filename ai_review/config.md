@@ -7,6 +7,8 @@ AI Review stores these options in Anki's local add-on configuration. The API key
 - `reply_language`: language requested for the AI's explanation.
 - `expanded`: initial panel state.
 - `shortcut`: submit shortcut (`Ctrl+Enter`).
+- `panel_mode`: `floating` (default) shows the panel as a draggable, resizable overlay; `bottom` keeps the legacy in-flow panel at the end of the card.
+- `panel_layout`: floating window geometry `x`, `y`, `width`, `height` in pixels and `opacity` (0.2–1). Dragging the header or the resize corner updates these values automatically.
 - `provider`, `base_url`, `api_key`, `model`: service label and OpenAI-compatible endpoint settings; the provider label does not select a different protocol.
 - `temperature`, `max_tokens`, `timeout`: request limits.
 - `prompt`: optional custom grading instructions. Empty uses `prompts/grading.txt`.
