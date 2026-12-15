@@ -40,6 +40,28 @@ def custom_notetype(col, front, back, field_names, *, cloze=False, css=""):
     return model
 
 
+@pytest.mark.parametrize("answer", ["Question", "Remark", None])
+def test_yunshen_uses_verified_definition_only(collection, answer):
+    model = collection.models.new("1云深成语【加密】+")
+    for name in ("Question", "Remark", "比较"):
+        collection.models.add_field(model, collection.models.new_field(name))
+    template = collection.models.new_template("云深")
+    title = '<div id="classify">{{Question}}</div>'
+    template["qfmt"] = '<template id="ak-front">' + title + '</template>'
+    template["afmt"] = ('<template id="ak-back">' + title +
+                        '<div class="text-block"><span>释义</span><br>{{Remark}}<br>比较<br>{{比较}}</div></template>')
+    collection.models.add_template(model, template)
+    collection.models.add(model)
+    card = add_cards(collection, model, {"Question": "成语", "Remark": "解释", "比较": "≯#opaque#≮"})[0]
+    mapping = {model["name"]: {"answer": answer, "context": ["比较"]}} if answer else {}
+    result = extract_card_context(card, mapping)
+    assert result.supported and result.question == "成语"
+    assert result.targets == ("解释",) and not result.context
+    render = card.render_output()
+    render.answer_text = render.answer_text.replace("释义", "示例")
+    assert not extract_card_context(card, mapping).supported
+
+
 def test_t01_basic(collection):
     cards = add_cards(collection, collection.models.by_name("Basic"), {
         "Front": "<b>Largest moon of Saturn?</b>",
@@ -187,6 +209,29 @@ def test_textless_media_question_falls_back(collection):
     assert context.reason == "media_required"
 
 
+def test_basic_question_illustration_does_not_block_a_text_answer(collection):
+    card = add_cards(collection, collection.models.by_name("Basic"), {
+        "Front": 'What process converts light into chemical energy? <img src="illustration.png">',
+        "Back": "Photosynthesis",
+    })[0]
+    context = extract_card_context(card)
+    assert context.supported, context.reason
+    assert context.question == "What process converts light into chemical energy?"
+    assert context.targets == ("Photosynthesis",)
+
+
+@pytest.mark.parametrize("content, reason", [
+    ('The capital of France is {{c1::Paris}}. <img src="context.png">', ""),
+    ('<img src="question.png"> {{c1::Paris}}', "media_required"),
+])
+def test_native_cloze_with_question_images(collection, content, reason):
+    card = add_cards(collection, collection.models.by_name("Cloze"), {"Text": content})[0]
+    result = extract_card_context(card)
+    assert result.reason == reason
+    assert result.supported == (reason == "")
+    assert result.targets == (() if reason else ("Paris",))
+
+
 def test_native_type_cloze_preserves_multiple_answers_and_internal_commas(collection):
     model = custom_notetype(
         collection, 'Name both: {{type:cloze:Recall}}',
@@ -219,6 +264,37 @@ def test_complex_back_ignores_empty_optional_fields_and_obsidian_link(collection
     assert context.question == "Geography\nWhere do koalas live?"
     assert context.targets == ("Australia",)
     assert context.context == ""
+
+
+@pytest.mark.parametrize("use_mapping", [False, True])
+def test_edit_filter_preserves_question_and_answer_field_roles(collection, use_mapping):
+    from anki import hooks
+
+    def wrap_editable_field(text, field, filter_name, _context):
+        if filter_name == "edit":
+            return f'<div data-editable-field="{field}">{text}</div>'
+        return text
+
+    model = custom_notetype(
+        collection,
+        "{{#Title}}<h2>{{Title}}</h2>{{/Title}}<div>{{edit:Front}}</div>",
+        "{{#Title}}<h2>{{Title}}</h2>{{/Title}}<div>{{Front}}</div>"
+        "<hr><div>{{edit:Back}}</div>",
+        ("Title", "Front", "Back"),
+    )
+    card = add_cards(collection, model, {
+        "Title": "Pronunciation", "Front": "Example word", "Back": "<div>Pronunciation<br>Definition</div>",
+    })[0]
+    mapping = {model["name"]: {"answer": "Back"}} if use_mapping else None
+    hooks.field_filter.append(wrap_editable_field)
+    try:
+        result = extract_card_context(card, mapping)
+    finally:
+        hooks.field_filter.remove(wrap_editable_field)
+
+    assert result.supported, result.reason
+    assert result.question == "Pronunciation\nExample word"
+    assert result.targets == ("Pronunciation\nDefinition",)
 
 
 def test_recognizes_structural_context_and_excludes_fields_before_divider(collection):
@@ -370,6 +446,42 @@ def test_enhanced_cloze_uses_only_current_ordinal_and_masks_other_answers(collec
     assert all(value not in second.question + second.context for value in ("first", "second", "third", "fourth", "fifth"))
 
 
+def test_enhanced_cloze_illustration_does_not_block_current_text_answer(collection):
+    card = add_cards(collection, enhanced_model(collection), {
+        "Content": '<table><tr><td>The capital of France is {{c47::Paris}}.</td></tr>'
+        '<tr><td><img src="context.png"> {{c48::OTHER_ANSWER}}</td></tr></table>',
+    })[46]
+    result = extract_card_context(card)
+    assert result.supported, result.reason
+    assert result.targets == ("Paris",)
+    assert "OTHER_ANSWER" not in result.question
+    assert "context.png" not in result.question
+
+
+@pytest.mark.parametrize("position", [0, 1, 2])
+def test_enhanced_cloze_skips_only_blank_members(collection, position):
+    parts = ["{{c5::first}}", "{{c5::second}}"]
+    parts.insert(position, "{{c5::}}")
+    card = add_cards(collection, enhanced_model(collection), {
+        "Content": "List: " + " ".join(parts) + " {{c6::other}}",
+    })[4]
+    result = extract_card_context(card)
+    assert result.supported, result.reason
+    assert result.targets == ("first", "second")
+    assert result.question.count("[...]") == 2
+
+
+def test_enhanced_empty_cloze_does_not_use_adjacent_text_as_answer(collection):
+    card = add_cards(collection, enhanced_model(collection), {
+        "Content": '<table><tr><td>Reference: {{c47::}}look</td></tr>'
+        '<tr><td><img src="context.png"> {{c48::Other}}</td></tr></table>',
+    })[46]
+    result = extract_card_context(card)
+    assert not result.supported
+    assert result.reason == "empty_cloze_answer"
+    assert result.targets == ()
+
+
 @pytest.mark.parametrize("name,template_name,extra", [
     ("Other Cloze", "Enhanced Cloze", ""),
     ("Enhanced Cloze 2.1 v2", "Other", ""),
@@ -406,8 +518,8 @@ def test_enhanced_cloze_custom_revealed_pseudo_clozes_are_not_guessed(collection
     ("{{c1::unfinished", 1),
 ])
 def test_enhanced_rejects_unsupported_content_syntax(content, ordinal):
-    from ai_review.adapters.card_context import _enhanced_cloze_content_supported
-    assert not _enhanced_cloze_content_supported(content, ordinal)
+    from ai_review.adapters.card_context import _enhanced_cloze_content_error
+    assert _enhanced_cloze_content_error(content, ordinal) == "ambiguous_answer"
 
 
 def test_enhanced_rejects_nested_and_multiple_ordinal_cards(collection):

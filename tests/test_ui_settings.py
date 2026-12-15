@@ -148,7 +148,7 @@ def test_note_type_enumeration_uses_public_models_and_excludes_cloze():
 def test_locales_translate_context_and_provider_failures():
     required = {
         "error_insufficient_balance", "error_output_truncated", "error_empty_response",
-        "error_card_context_error", "error_media_required", "error_ambiguous_answer",
+        "error_card_context_error", "error_media_required", "error_empty_cloze_answer", "error_ambiguous_answer",
         "error_invalid_mapping", "error_unsupported_card", "mapping_auto", "mapping_clear",
     }
     zh, en = load_locale("zh-CN"), load_locale("en-US")

@@ -35,6 +35,10 @@ def _controller(config=None):
 def test_layout_message_persists_bounded_geometry_only():
     controller, written = _controller({"panel_layout": {"x": 1, "y": 2, "width": 400, "height": 300, "opacity": 0.9}})
     controller._is_reviewer = lambda context: context == "reviewer"
+    def reject_session_reset(config):
+        raise AssertionError("Panel geometry must not reset the review session")
+
+    controller.session.update_config = reject_session_reset
     message = "ai-review:layout:" + json.dumps({"x": 60, "y": 70, "width": 99999, "opacity": 0.4})
     assert controller.on_js_message((False, None), message, "reviewer") == (True, None)
     assert written[-1]["panel_layout"] == {"x": 60, "y": 70, "width": DEFAULT_CONFIG["panel_layout"]["width"],

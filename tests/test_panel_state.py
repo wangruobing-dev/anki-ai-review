@@ -62,7 +62,14 @@ assert.equal(box.children.filter(x=>x.className==='ai-review__rating-hint').leng
 receive({status:'rating_buttons',expanded:false,rating_button_count:2});
 assert.equal(box.children.filter(x=>x.className==='ai-review__rating-hint').length,1);
 receive({status:'rating_buttons',rating_button_count:4}); assert.equal(box.children.filter(x=>x.className==='ai-review__rating-hint').length,0);
-click('retry'); assert(calls.at(-1).startsWith('ai-review:submit:'));
+answer.value='B'; answer.handlers.input(); assert(box.hidden);
+click('submit'); assert(calls.at(-1).includes('"answer":"B"'));
+receive({status:'complete',result:{rating:4,elapsed_ms:966,total_tokens:689}});
+assert(!box.hidden);
+assert(!box.children.some(x=>/966|689/.test(x.textContent)));
+answer.value='C'; click('retry'); assert(calls.at(-1).includes('"answer":"C"'));
+answer.value='D'; answer.handlers.input();
+receive({status:'complete',result:{rating:1}}); assert(box.hidden);
 click('clear'); assert.equal(answer.value,''); assert(box.hidden && retry.hidden); assert.equal(calls.at(-1),'ai-review:clear');
 receive({status:'ready',card_id:2,session_id:'b',enabled:true,expanded:false,rating_button_count:null});
 assert(content.hidden && box.hidden); receive({status:'rating_buttons',rating_button_count:2}); assert(box.hidden);

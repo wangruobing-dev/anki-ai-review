@@ -180,7 +180,8 @@ class ReviewerController:
                 updated = dict(self.config)
                 updated["panel_layout"] = normalize_panel_layout({**self.config["panel_layout"], **payload})
                 self.mw.addonManager.writeConfig(self.addon_name, updated)
-                self.settings_saved(updated)
+                # Moving or resizing the panel must not reset the review session.
+                self.config = updated
             return (True, None)
         prefix = "ai-review:submit:"
         if not message.startswith(prefix):

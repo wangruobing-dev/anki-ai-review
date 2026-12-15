@@ -210,7 +210,8 @@ class ReviewSession:
                         self._first_answer, self._first_result = answer, deepcopy(result)
                         self._first_question = getattr(context, "question", None)
                 self._log("grading_request_completed")
-                self._emit({"status": "complete", "result": deepcopy(self._first_result)})
+                # Follow-ups retain the first attempt. The panel shows this submission.
+                self._emit({"status": "complete", "result": deepcopy(result)})
                 if first and learning_options(config)["follow_up_auto"]:
                     self.learn(card_id=card_id, session_id=session_id, feature="follow_up")
             else:

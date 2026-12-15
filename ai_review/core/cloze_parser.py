@@ -102,7 +102,8 @@ def is_obsidian_link(node: Element) -> bool:
 
 
 def plain_text(
-    root: Element, *, mask_clozes: bool = False, omit_obsidian_links: bool = True
+    root: Element, *, mask_clozes: bool = False, omit_clozes: bool = False,
+    omit_obsidian_links: bool = True,
 ) -> str:
     def pieces(node: Element | str) -> Iterator[str]:
         if isinstance(node, str):
@@ -110,8 +111,9 @@ def plain_text(
             return
         if node.hidden or node.tag in MEDIA_TAGS or (omit_obsidian_links and is_obsidian_link(node)):
             return
-        if mask_clozes and (_is_mask(node) or _is_inactive_cloze(node)):
-            yield " […] "
+        if (omit_clozes or mask_clozes) and (_is_mask(node) or _is_inactive_cloze(node)):
+            if not omit_clozes:
+                yield " […] "
             return
         if node.tag in BLOCK_TAGS:
             yield "\n"
@@ -126,11 +128,11 @@ def plain_text(
     return "\n".join(line for line in (" ".join(line.split()) for line in text.splitlines()) if line)
 
 
-def has_media(root: Element) -> bool:
+def has_media(root: Element, *, ignore_images: bool = False) -> bool:
     def visible_media(node: Element) -> bool:
         if node.hidden or is_obsidian_link(node):
             return False
-        if node.tag in MEDIA_TAGS or "data-shape" in node.attrs:
+        if "data-shape" in node.attrs or (node.tag in MEDIA_TAGS and not (ignore_images and node.tag == "img")):
             return True
         return any(visible_media(child) for child in node.children if isinstance(child, Element))
 

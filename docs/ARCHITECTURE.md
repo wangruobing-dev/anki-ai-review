@@ -16,10 +16,11 @@
 - 自动识别将 `<aside>`、`<details>`、原生 `hint` 过滤结果和 `data-ai-review-context` 中的文本视为补充。背面 `data-ai-review-answer` 或正面原生 `[[type:...]]` 可为普通卡直接指定答案。
 - 普通卡也可用 `field_mappings` 按笔记类型配置一个 `answer` 字段及可选的 `context` 字段列表。答字段必须在当前卡片的背面答区静态可见。字段被移除、留空或无法确定时返回 `invalid_mapping`。映射已对应同一笔记类型的另一模板、当前卡片以该字段为题面时，按当前模板的问答方向自动识别。
 - 附加字段与答案缺少结构区分且均有内容时，需要显式映射或答案标记。自动识别基于静态 HTML，遇到依赖脚本、仅 CSS 可判定可见性、媒体依赖或缺少原生掩码的 `cloze-only` 时，可能无法确定文本目标。
+- 带插图的题面仍可提取可见文本和明确的文本答案。评分请求使用文本，图片本身留在 Anki 题面。仅靠图片出题、答案依赖媒体或需要图像遮挡信息的卡片仍需使用 Anki 原生复习。
 
 ## 适配契约
 
-`extract_card_context(card, field_mappings=None) -> CardContext`。仅当 `supported` 为真时发起评分。失败原因使用 `unsupported_card`、`media_required`、`ambiguous_answer`、`invalid_mapping` 或 `card_context_error`，供复习适配层映射到界面提示。快照保持纯文本，界面在提交前仅使用支持状态，标准答案保留在 Python 端。
+`extract_card_context(card, field_mappings=None) -> CardContext`。仅当 `supported` 为真时发起评分。失败原因由复习适配层映射为界面提示，例如 Enhanced Cloze 当前挖空为空时返回 `empty_cloze_answer`。快照保持纯文本，界面在提交前仅使用支持状态，标准答案保留在 Python 端。
 
 ## 验证
 

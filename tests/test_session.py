@@ -38,6 +38,16 @@ def make_session(*, supported=True, config=None):
     return session, dispatcher, states
 
 
+def test_corrected_answer_publishes_new_grade_on_same_card():
+    session, dispatcher, states = make_session()
+    session.show_question(SimpleNamespace(id=10))
+    for answer in ("wrong", "corrected"):
+        assert session.submit(card_id=10, session_id=session.session_id, answer=answer)
+        task, done = dispatcher.jobs.pop()
+        done(task())
+        assert states[-1]["result"]["answer"] == answer
+
+
 def test_submit_runs_in_background_and_publishes_only_current_result():
     session, dispatcher, states = make_session()
     card = SimpleNamespace(id=10)

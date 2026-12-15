@@ -194,8 +194,6 @@
   function appendRequestDetails(parent, value) {
     for (const [key, text] of [
       ["reasoning_fallback", t("reasoning_fallback_notice")],
-      ["elapsed_ms", format(t("elapsed"), {milliseconds: value.elapsed_ms})],
-      ["total_tokens", format(t("token_usage"), {tokens: value.total_tokens})],
       ["conflict", t("rag_conflict") + " " + value.conflict],
     ]) {
       if (value[key] === undefined || value[key] === false) continue;
@@ -336,6 +334,9 @@
     else if (payload.status === "loading") {
       status.textContent = t("status_loading", "Reviewing…");
       clearResult();
+    } else if (payload.status === "complete" && answer.value.trim() !== lastAnswer) {
+      clearResult();
+      status.textContent = t("status_ready");
     } else if (payload.status === "complete") {
       graded = true;
       const value = payload.result;
@@ -366,6 +367,12 @@
     if (!isEnabled || !Number.isInteger(cardId) || typeof sessionId !== "string") return;
     pycmd("ai-review:learn:" + JSON.stringify({card_id: cardId, session_id: sessionId, feature, response, mode}));
   }
+  answer.addEventListener("input", () => {
+    if (displayedResult && !awaitingFollowUp && answer.value.trim() !== lastAnswer) {
+      clearResult();
+      status.textContent = t("status_ready");
+    }
+  });
   function submit(event) {
     if (event && !event.isTrusted) return;
     if (!isEnabled || busy || !Number.isInteger(cardId) || typeof sessionId !== "string") return;
@@ -415,7 +422,6 @@
       pycmd("ai-review:clear");
       answer.focus();
     } else if (action === "retry") {
-      answer.value = lastAnswer;
       submit(event);
     } else if (action === "toggle") {
       if (!isEnabled) return;

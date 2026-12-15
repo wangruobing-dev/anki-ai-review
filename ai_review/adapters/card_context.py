@@ -112,12 +112,12 @@ def _answer_dividers(root: Element) -> list[Element]:
     return [node for node in elements(root) if node.attrs.get("id") == "answer"]
 
 
-def _rendered_answer_text(root: Element) -> str:
+def _rendered_answer_region(root: Element) -> Element:
     dividers = _answer_dividers(root)
     if not dividers:
-        return plain_text(root)
+        return root
     if len(dividers) != 1:
-        return ""
+        return Element()
 
     divider = dividers[0]
     reached = False
@@ -137,8 +137,7 @@ def _rendered_answer_text(root: Element) -> str:
                 children.append(part)
         return Element(node.tag, node.attrs, children) if children else None
 
-    region = text_region(root)
-    return plain_text(region) if region is not None else ""
+    return text_region(root) or Element()
 
 
 def _visible_fields(
@@ -170,7 +169,8 @@ def _visible_fields(
                 for marker in pattern.findall(child):
                     name, filters = slots[marker]
                     role = "context" if supplementary or filters == "hint" else zone
-                    if filters not in {"", "text", "hint"}:
+                    # The review editor's edit filter only wraps the field in HTML.
+                    if filters not in {"", "text", "hint", "edit"}:
                         role = "unknown"
                     found.setdefault(name, set()).add(role)
 
@@ -235,7 +235,8 @@ def _standard_target(
     front_fields = _visible_fields(*_template_slots(template["qfmt"], fields))
     back_template, back_slots = _template_slots(template["afmt"], fields)
     back_fields = _visible_fields(back_template, back_slots, divide_answer=True)
-    back_text = _rendered_answer_text(back)
+    answer_region = _rendered_answer_region(back)
+    back_text = plain_text(answer_region)
     if mapping is not NO_MAPPING:
         name = mapping.get("answer") if isinstance(mapping, dict) else None
         if not isinstance(name, str) or not (value := _field_text(fields.get(name, ""))):
@@ -247,7 +248,10 @@ def _standard_target(
         if name not in front_fields or not _answer_on_other_template(name, templates, template, fields):
             return (), "", "invalid_mapping"
 
-    if _has_interaction(front) or _has_interaction(back) or has_media(back) or answer_audio:
+    if (
+        _has_interaction(front) or _has_interaction(back) or answer_audio
+        or has_media(back, ignore_images=True) or has_media(answer_region)
+    ):
         return (), "", "ambiguous_answer"
 
     candidates = []
@@ -317,22 +321,35 @@ def _enhanced_cloze_template(notetype: dict, template: dict, fields: dict[str, s
             and any(placeholder(node, r"cloze\s*:\s*Cloze99") for node in all_nodes))
 
 
-def _enhanced_cloze_content_supported(content: str, ordinal: int) -> bool:
-    """Accept only unnested single-number clozes the known template can render."""
+def _enhanced_cloze_content_error(content: str, ordinal: int) -> str:
+    """Check that the known template can render a nonempty answer for this ordinal."""
     if not 1 <= ordinal <= 500:
-        return False
+        return "ambiguous_answer"
     # Match the template's single-number, non-greedy pattern. Compare every
     # cloze-like opening, so nested and non-standard forms cannot be ignored.
     pattern = re.compile(r"{{c(\d+)::(.*?)(?:::(.*?))?}}", re.DOTALL)
     matches = list(pattern.finditer(content))
     openings = [match.start() for match in re.finditer(r"{{\s*[cC]", content)]
     if not matches or openings != [match.start() for match in matches]:
-        return False
+        return "ambiguous_answer"
     raw_numbers = [match.group(1) for match in matches]
     if any(number.startswith("0") or len(number) > 3 for number in raw_numbers):
-        return False
+        return "ambiguous_answer"
     numbers = [int(number) for number in raw_numbers]
-    return all(1 <= number <= 500 for number in numbers) and ordinal in numbers
+    if ordinal not in numbers or any(number > 500 for number in numbers):
+        return "ambiguous_answer"
+    if all(EMPTY_FIELD.fullmatch(match[2]) for match, number in zip(matches, numbers) if number == ordinal):
+        return "empty_cloze_answer"
+    return ""
+
+
+def _remove_empty_cloze_masks(preview: Element, ordinal: int) -> None:
+    # Keep the question and grading targets aligned when a group has blank placeholders.
+    for node in elements(preview):
+        if (node.tag == "span" and "cloze" in node.classes
+                and node.attrs.get("data-ordinal") == str(ordinal)
+                and "data-cloze" in node.attrs and EMPTY_FIELD.fullmatch(node.attrs["data-cloze"])):
+            node.attrs["hidden"] = ""
 
 
 def _enhanced_cloze_question(preview: Element) -> str:
@@ -346,6 +363,34 @@ def _enhanced_cloze_question(preview: Element) -> str:
     return plain_text(masked(preview))
 
 
+def _yunshen_context(result: CardContext, front: Element, back: Element, fields: dict, mapping: object) -> CardContext:
+    """Read only the known idiom and definition slots inside the two inert templates."""
+    failure = replace(result, reason="ambiguous_answer")
+    if mapping is not NO_MAPPING:
+        if not isinstance(mapping, dict) or mapping.get("answer") not in ("Question", "Remark"):
+            return replace(result, reason="invalid_mapping")
+    cue = _field_text(fields.get("Question", ""))
+    definition = _field_text(fields.get("Remark", ""))
+    if not cue or not definition or cue == definition or "≯#" in cue + definition:
+        return failure
+    for tree, side in ((front, "ak-front"), (back, "ak-back")):
+        wrappers = [node for node in elements(tree, include_hidden=True)
+                    if node.tag == "template" and node.attrs.get("id") == side]
+        if len(wrappers) != 1:
+            return failure
+        body = Element(children=wrappers[0].children)
+        titles = [plain_text(node) for node in elements(body) if node.attrs.get("id") == "classify"]
+        if titles != [cue] or (side == "ak-front" and definition in plain_text(body)):
+            return failure
+    blocks = [plain_text(node) for node in elements(body) if "text-block" in node.classes]
+    if len(blocks) != 1:
+        return failure
+    _, label, text = ("\n" + blocks[0]).partition("\n释义\n")
+    if not label or not (text == definition or text.startswith(definition + "\n")):
+        return failure
+    return replace(result, question=cue, targets=(definition,), supported=True)
+
+
 def _extract(card: "Card", result: CardContext, field_mappings: dict | None) -> CardContext:
     notetype = card.note_type()
     template = card.template()
@@ -357,22 +402,30 @@ def _extract(card: "Card", result: CardContext, field_mappings: dict | None) -> 
     question_html = render.question_text
     front = rendered_html(TYPE_ANSWER.sub("", question_html))
     back = rendered_html(TYPE_ANSWER.sub("", render.answer_text))
+    mappings = field_mappings if isinstance(field_mappings, dict) else {}
+    if notetype["type"] == MODEL_STD and result.note_type == "1云深成语【加密】+" and result.template == "云深":
+        return _yunshen_context(result, front, back, dict(card.note().items()), mappings.get(result.note_type, NO_MAPPING))
     question = plain_text(front)
     result = replace(result, question=question)
-    if has_media(front) or _audio(render.question_av_tags) or AUDIO_MARKER.search(question_html):
+    if has_media(front, ignore_images=True) or _audio(render.question_av_tags) or AUDIO_MARKER.search(question_html):
         return replace(result, reason="media_required")
     enhanced = False
+    question_tree = front
     if notetype["type"] == MODEL_CLOZE:
         fields = dict(card.note().items())
         enhanced = _enhanced_cloze_template(notetype, template, fields)
         if enhanced:
-            if not _enhanced_cloze_content_supported(fields["Content"], result.ord + 1):
-                return replace(result, reason="ambiguous_answer")
+            if reason := _enhanced_cloze_content_error(fields["Content"], result.ord + 1):
+                return replace(result, reason=reason)
             preview = _preview_typed_cloze(card, notetype, template, "Content")
-            if has_media(preview) or AUDIO_MARKER.search(fields["Content"]):
+            _remove_empty_cloze_masks(preview, result.ord + 1)
+            if has_media(preview, ignore_images=True) or AUDIO_MARKER.search(fields["Content"]):
                 return replace(result, reason="media_required")
+            question_tree = preview
             question = _enhanced_cloze_question(preview)
             result = replace(result, question=question)
+    if has_media(question_tree) and not plain_text(question_tree, omit_clozes=True):
+        return replace(result, reason="media_required")
     if not question:
         return replace(result, reason="ambiguous_answer")
 
@@ -400,7 +453,6 @@ def _extract(card: "Card", result: CardContext, field_mappings: dict | None) -> 
             if prefix != "cloze" and field:
                 targets = (_field_text(fields[field]),)
         else:
-            mappings = field_mappings if isinstance(field_mappings, dict) else {}
             targets, context, reason = _standard_target(
                 front, back, template, notetype["tmpls"], dict(card.note().items()), question,
                 mappings.get(result.note_type, NO_MAPPING),
