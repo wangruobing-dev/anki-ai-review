@@ -133,6 +133,8 @@ class ReviewSession:
             "session_id": token,
             "enabled": bool(self._config.get("enabled", True)),
         }
+        if supported and getattr(context, "retelling", False):
+            state["retelling"] = True
         if supported and getattr(context, "images", ()):
             state["image_count"] = len(context.images)
         if not supported:
@@ -178,7 +180,7 @@ class ReviewSession:
             config = deepcopy(self._config)
             answer = answer.strip()
             if self._generated_question:
-                context = replace(context, question=self._generated_question, targets=self._generated_targets or context.targets)
+                context = replace(context, retelling=False, original_cloze=False, question=self._generated_question, targets=self._generated_targets or context.targets)
             self._log("grading_request_started")
             self._emit({"status": "loading"})
 

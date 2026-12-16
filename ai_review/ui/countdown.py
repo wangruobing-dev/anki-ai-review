@@ -33,6 +33,13 @@ class RatingCountdown(QPushButton):
     def start(self, rating, seconds):
         if self.timer.isActive():
             return
+        if seconds == 0:
+            # Leave Anki's answer-button construction hook before submitting.
+            # The parented timer can still be stopped by a manual rating.
+            self.remaining = 0
+            self.timer.setSingleShot(True)
+            self.timer.start(0)
+            return
         self.rating = self.labels[f"rating_{rating}"]
         self.remaining = seconds
         self.refresh()

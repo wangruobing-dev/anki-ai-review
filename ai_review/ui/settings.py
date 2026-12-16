@@ -24,6 +24,7 @@ DEFAULT_CONFIG = {
     "enter_flip": False,
     "auto_rate": False,
     "rate_delay": 3,
+    "rating_delays": {},
     "shortcut": "Ctrl+Enter",
     "provider": "OpenAI Compatible",
     "base_url": "",
@@ -106,6 +107,12 @@ def normalize_config(value):
     delay = source.get("rate_delay")
     if type(delay) is int and 1 <= delay <= 60:
         result["rate_delay"] = delay
+    delays = source.get("rating_delays")
+    if isinstance(delays, dict):
+        result["rating_delays"] = {
+            key: seconds for key, seconds in delays.items()
+            if key in ("1", "2", "3", "4") and type(seconds) is int and 0 <= seconds <= 60
+        }
     ranges = {"temperature": (0.0, 2.0), "max_tokens": (1, 131072), "timeout": (1, 600)}
     for key, (low, high) in ranges.items():
         candidate = source.get(key)
@@ -236,16 +243,20 @@ def open_settings(mw, addon_module, on_saved=None, review_session=None, knowledg
     general.addRow(text["shortcut"], shortcut)
     enter_flip = QCheckBox(text["enter_flip"])
     auto_rate = QCheckBox(text["auto_rate"])
-    rate_delay = QSpinBox()
-    rate_delay.setRange(1, 60)
+    delay_controls = {}
     enter_flip.setChecked(config["enter_flip"])
     auto_rate.setChecked(config["auto_rate"])
-    rate_delay.setValue(config["rate_delay"])
-    rate_delay.setEnabled(auto_rate.isChecked())
-    auto_rate.toggled.connect(rate_delay.setEnabled)
     general.addRow(enter_flip)
     general.addRow(auto_rate)
-    general.addRow(text["rate_delay"], rate_delay)
+    for key in ("1", "2", "3", "4"):
+        control = QSpinBox()
+        control.setRange(0, 60)
+        control.setSpecialValueText(text["rate_now"])
+        control.setValue(config["rating_delays"].get(key, config["rate_delay"]))
+        control.setEnabled(auto_rate.isChecked())
+        auto_rate.toggled.connect(control.setEnabled)
+        delay_controls[key] = control
+        general.addRow(text["rating_" + key] + " · " + text["rate_delay"], control)
     panel_mode = QComboBox()
     for key in ("floating", "bottom"):
         panel_mode.addItem(text["panel_mode_" + key], key)
@@ -618,7 +629,7 @@ def open_settings(mw, addon_module, on_saved=None, review_session=None, knowledg
             "enabled": enabled.isChecked(), "language": language.currentData(),
             "reply_language": reply_language.currentData(), "expanded": expanded.isChecked(),
             "enter_flip": enter_flip.isChecked(), "auto_rate": auto_rate.isChecked(),
-            "rate_delay": rate_delay.value(),
+            "rating_delays": {key: box.value() for key, box in delay_controls.items()},
             "shortcut": shortcut.text(), "provider": provider.text(),
             "panel_mode": panel_mode.currentData(),
             "panel_layout": {**{key: spin.value() for key, spin in panel_spins.items()},
@@ -695,7 +706,8 @@ def open_settings(mw, addon_module, on_saved=None, review_session=None, knowledg
         expanded.setChecked(defaults["expanded"])
         enter_flip.setChecked(defaults["enter_flip"])
         auto_rate.setChecked(defaults["auto_rate"])
-        rate_delay.setValue(defaults["rate_delay"])
+        for box in delay_controls.values():
+            box.setValue(defaults["rate_delay"])
         shortcut.setText(defaults["shortcut"])
         panel_mode.setCurrentIndex(max(0, panel_mode.findData(defaults["panel_mode"])))
         for key, spin in panel_spins.items():

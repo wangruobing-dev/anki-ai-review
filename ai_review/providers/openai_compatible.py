@@ -117,6 +117,10 @@ def _request(config, messages, *, connection_test=False, feature="grading", repo
             if choice.get("finish_reason") == "length":
                 raise ProviderError("output_truncated")
             content = choice["message"]["content"]
+            if (isinstance(content, list) and content and all(
+                    isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str)
+                    for part in content)):
+                content = "".join(part["text"] for part in content)
             if content is None or isinstance(content, str) and not content.strip():
                 raise ProviderError("empty_response")
             if not isinstance(content, str):
@@ -159,7 +163,47 @@ def _request(config, messages, *, connection_test=False, feature="grading", repo
             raise ProviderError("invalid_response") from None
 
 
+def _unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON field")
+        result[key] = value
+    return result
+
+
+def _grading_object(content):
+    """Accept a single complete object, never guess a score from prose."""
+    text = content.strip().lstrip("\ufeff").strip()
+    fence = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.I | re.S)
+    if fence:
+        text = fence.group(1)
+    try:
+        result = json.loads(text, object_pairs_hook=_unique_fields)
+    except (ValueError, RecursionError):
+        raise ProviderError("grading_json") from None
+    if not isinstance(result, dict):
+        raise ProviderError("grading_fields")
+    rating = result.get("rating")
+    if isinstance(rating, str) and re.fullmatch("[1-4]", rating.strip()):
+        result["rating"] = int(rating.strip())
+    confidence = result.get("confidence")
+    if isinstance(confidence, str) and re.fullmatch(r"(?:0(?:\.\d+)?|1(?:\.0+)?)", confidence.strip()):
+        result["confidence"] = float(confidence.strip())
+    if isinstance(result.get("correctness"), str):
+        result["correctness"] = result["correctness"].strip().lower()
+    return result
+
+
 def grade(config, context, answer):
+    # Exact recall of a single original text blank needs no model inference.
+    if (getattr(context, "original_cloze", False) and context.supported and not context.images
+            and len(context.targets) == 1 and isinstance(answer, str) and answer.strip()
+            and "[…]" not in context.targets[0] and answer.strip() == context.targets[0].strip()):
+        explanation = ("Exact match for the current blank." if config.get("reply_language") == "en-US"
+                       else "与本次填空的标准答案完全一致。")
+        return {"rating": 3, "correctness": "correct", "confidence": 1.0,
+                "explanation": explanation, "missing_points": [], "incorrect_points": []}
     references, status = _scoped_references(config, "grading", context, answer)
     messages = build_messages(config, context, answer, _prompt_references(references)) if references else build_messages(config, context, answer)
     attach(messages, context, grading=True)
@@ -169,12 +213,12 @@ def grade(config, context, answer):
         if getattr(context, "images", ()) and exc.code == "http_error":
             raise ProviderError("image_model") from None
         raise
-    try:
-        result = json.loads(content)
-    except (ValueError, TypeError):
-        raise ProviderError("invalid_response") from None
+    result = _grading_object(content)
     check_images(result, context)
-    checked = validate_result(result)
+    try:
+        checked = validate_result(result)
+    except ProviderError:
+        raise ProviderError("grading_fields") from None
     if getattr(context, "images", ()):
         checked["explanation"] += "\n" + "\n".join(
             f"[Image {i}] {text[:500]}" for i, text in enumerate(result["image_observations"], 1)

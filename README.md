@@ -16,7 +16,7 @@ The target is Anki 26.8.1 (Python 3.13, Qt 6.11). An isolated Windows GUI flow h
 
 1. Download [AI Review v1.0.1](https://github.com/wangruobing-dev/anki-ai-review/releases/download/v1.0.1/ai-review-1.0.1.ankiaddon), open the file in Anki, and restart Anki.
 2. Open AI Review settings from the Tools menu. Enter a Chat Completions-compatible endpoint, model and any required key, save, and test the connection. For example, DeepSeek uses `https://api.deepseek.com` and model `deepseek-flash`; the OpenAI base can be `https://api.openai.com/v1`.
-3. Optionally enable Enter to submit and reveal (Shift+Enter inserts a newline) and automatic rating in General. Both default to off. With automatic rating enabled, Enter or the review button submits on the front. A valid suggestion reveals the answer if needed. The countdown waits for the answer and native rating buttons. Click the countdown or press Esc to cancel, or rate manually. Anki records the suggested rating after 3 seconds (adjustable from 1 to 60). Native auto-advance disables this automation.
+3. Optionally enable Enter to submit and reveal (Shift+Enter inserts a newline) and automatic rating in General. Both default to off. With automatic rating enabled, Enter or the review button submits on the front. A valid suggestion reveals the answer if needed. The countdown waits for the answer and native rating buttons. Click the countdown or press Esc to cancel, or rate manually. Each rating has its own delay (0–60 seconds, default 3). Zero submits immediately without a cancellation countdown. Native auto-advance disables this automation.
 4. On a supported review card, enter an answer and submit it using the button or default shortcut `Ctrl+Enter`. Review the suggestion, then choose an Anki rating. Unsupported cards remain available for normal review.
 
 The provider field is a label; the endpoint and model select the service. Supported parameters vary by service. Interface and AI reply languages are separate; `auto` follows Anki’s interface language. The settings window includes a button to restore the default grading prompt and local help on the About tab.
@@ -33,7 +33,7 @@ In **Knowledge Base**, create a library and import Markdown, TXT, DOCX or text-b
 
 ## Image grading
 
-Use a vision-capable chat model. Grading and AI learning send visible front and back images and mapped context images to the configured service. Local and inline PNG, JPEG, GIF and WebP are supported up to 20 MiB combined. Remote images are never fetched. Image-only answers are supported. Missing images or incomplete model observations block grading.
+Use a vision-capable chat model. Grading and AI learning send visible front and back images and mapped context images to the configured service. Local and inline PNG, JPEG, GIF, BMP and WebP are supported up to 20 MiB combined. Remote images are never fetched. Image-only answers are supported. Missing images or incomplete model observations block grading.
 
 ## Standard-card field mapping
 

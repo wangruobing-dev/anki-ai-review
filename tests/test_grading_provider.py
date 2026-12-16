@@ -52,3 +52,26 @@ def test_chinese_system_preserves_requested_reply_language_and_schema(language):
     assert "评分严格程度：strict" in system
     for key in ("rating", "correctness", "confidence", "explanation", "missing_points", "incorrect_points", "correct", "partial", "incorrect"):
         assert key in system
+
+
+def test_idiom_fenced_result(monkeypatch):
+    from ai_review.providers import openai_compatible as api
+    ctx = SimpleNamespace(supported=True, targets=("食物没完全加工熟；不熟悉、不熟练",), question="半生不熟", context="")
+    reply = json.dumps(dict(VALID, rating="3", confidence="0.95", correctness="Correct"))
+    monkeypatch.setattr(api, "_request", lambda *a, **kw: "\ufeff```json\n" + reply + "\n```")
+    assert api.grade({}, ctx, "食物没加工熟，或者不熟悉不熟练") == VALID
+
+
+@pytest.mark.parametrize("reply,code", [
+    ('{"rating":3,"rating":1}', "grading_json"),
+    ('{} {}', "grading_json"),
+    ("I suggest 3", "grading_json"),
+    (json.dumps(dict(VALID, rating="3/4")), "grading_fields"),
+    (json.dumps(dict(VALID, rating=True)), "grading_fields"),
+    ('{"rating":3}', "grading_fields"),
+])
+def test_no_guessed_grade(monkeypatch, reply, code):
+    from ai_review.providers import openai_compatible as api
+    monkeypatch.setattr(api, "_request", lambda *a, **kw: reply)
+    with pytest.raises(ProviderError, match=code):
+        api.grade({}, CTX, "answer")

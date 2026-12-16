@@ -105,7 +105,7 @@ def test_t15_invalid_json_then_user_retry_succeeds(mock_server):
     try:
         assert request(session)
         manager.finish(0)
-        assert states[-1]["status"] == "error" and states[-1]["error"] == "invalid_response"
+        assert states[-1]["status"] == "error" and states[-1]["error"] == "grading_json"
         assert mock_server.count == 1
         mock_server.mode = "valid"
         assert request(session)

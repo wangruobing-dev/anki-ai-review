@@ -41,3 +41,18 @@ def test_refuse_partial_image_request(tmp_path, monkeypatch, src):
     with pytest.raises(ProviderError, match="image_read"):
         api.grade({}, card(tmp_path, src), "answer")
     request.assert_not_called()
+
+
+def test_bmp_with_png_extension_preserves_pixels(tmp_path):
+    qt = pytest.importorskip("PyQt6.QtGui")
+    from ai_review.providers.vision import _read, MAX_BYTES
+    path = tmp_path / "photo.png"
+    image = qt.QImage(3, 2, qt.QImage.Format.Format_RGB32)
+    image.fill(0xff123456)
+    assert image.save(str(path), "BMP")
+    original = path.read_bytes()
+    size, url = _read(path.name, tmp_path, MAX_BYTES)
+    assert url.startswith("data:image/png;base64,")
+    decoded = base64.b64decode(url.split(",")[1])
+    assert len(decoded) == size and qt.QImage.fromData(decoded) == image
+    assert path.read_bytes() == original

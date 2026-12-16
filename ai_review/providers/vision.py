@@ -7,6 +7,30 @@ from .base import ProviderError
 MAX_BYTES = 20 * 1024 * 1024
 
 
+def _bmp_to_png(raw):
+    """Use Anki's Qt image codecs in memory, without touching collection media."""
+    if len(raw) < 26:
+        raise ProviderError("image_read")
+    from PyQt6.QtCore import QByteArray, QBuffer, QIODevice
+    from PyQt6.QtGui import QImageReader
+
+    data = QByteArray(raw)
+    source = QBuffer(data)
+    source.open(QIODevice.OpenModeFlag.ReadOnly)
+    reader = QImageReader(source, b"bmp")
+    size = reader.size()
+    if not size.isValid() or size.isEmpty():
+        raise ProviderError("image_read")
+    if size.width() * size.height() > 32_000_000:
+        raise ProviderError("image_dimensions")
+    image = reader.read()
+    output = QBuffer()
+    if (image.isNull() or not output.open(QIODevice.OpenModeFlag.WriteOnly)
+            or not image.save(output, "PNG")):
+        raise ProviderError("image_read")
+    return bytes(output.data())
+
+
 def _read(src, directory, remaining):
     if src.startswith("data:image/"):
         header, sep, encoded = src.partition(",")
@@ -22,6 +46,10 @@ def _read(src, directory, remaining):
             raise ProviderError("image_read")
         with path.open("rb") as stream:
             raw = stream.read(remaining + 1)
+    if len(raw) > remaining:
+        raise ProviderError("image_size")
+    if raw.startswith(b"BM"):
+        raw = _bmp_to_png(raw)
     if len(raw) > remaining:
         raise ProviderError("image_size")
     if raw.startswith(b"\x89PNG\r\n\x1a\n"):

@@ -542,3 +542,56 @@ def test_image_answer_with_or_without_mapping(collection, caption, mapped):
     assert ctx.supported, ctx.reason
     assert ctx.targets == ((caption + " [Image 2] [Image 3]").strip(),)
     assert ctx.images == (("question", "q.png"), ("back", "a.jpg"), ("back", "b.png"))
+
+
+def test_shortcut_exact_match_only_for_current_text_blank(collection, monkeypatch):
+    from dataclasses import replace
+    from ai_review.providers import openai_compatible as api
+    from ai_review.providers.base import ProviderError
+
+    cards = add_cards(collection, enhanced_model(collection), {
+        "Content": "牌组：{{c1::D&nbsp;&nbsp;}} 添加{{c2:::A}} 浏览{{c3::：B}}",
+    })
+    ctx = extract_card_context(cards[0])
+    assert ctx.targets == ("D",)
+    assert ctx.question.count("【本次填空】") == 1
+    assert ctx.question.count("【其他卡片，不考】") == 2
+
+    def remote(*args, **kwargs):
+        raise ProviderError("remote")
+
+    monkeypatch.setattr(api, "_request", remote)
+    result = api.grade({}, ctx, " D ")
+    assert result["rating"] == 3 and result["correctness"] == "correct"
+    assert result["missing_points"] == []
+    for other in (replace(ctx, targets=("D", "A")), replace(ctx, original_cloze=False),
+                  extract_card_context(cards[1])):
+        with pytest.raises(ProviderError, match="remote"):
+            api.grade({}, other, "D")
+    with pytest.raises(ProviderError, match="image_read"):
+        api.grade({}, replace(ctx, images=(("back", "missing.png"),)), "D")
+
+
+def test_question_only_retelling(collection):
+    from ai_review.core.grading import build_messages
+
+    model = custom_notetype(collection, "{{问题}}", "{{FrontSide}}{{#答案}}{{答案}}{{/答案}}",
+                            ("问题", "答案", "参考"))
+    model["name"] = "问答@冰"
+    model["tmpls"][0]["name"] = "问答题-Basic"
+    collection.models.update_dict(model)
+    source = "切换形态后，读条期间释放技能可以提高伤害。"
+
+    def snapshot(**extra):
+        card = add_cards(collection, model, {"问题": source, **extra})[0]
+        return extract_card_context(card)
+
+    ctx = snapshot()
+    assert ctx.supported and ctx.retelling and ctx.targets == (source,)
+    rules = build_messages({}, ctx, "读条时放技能增加伤害")[0]["content"]
+    assert "自由复述" in rules and "不要求逐字复述" in rules and "仅回复好的" in rules
+    normal = snapshot(答案="正常答案")
+    assert normal.targets == ("正常答案",) and not normal.retelling
+    assert "自由复述" not in build_messages({}, normal, "回答")[0]["content"]
+    assert not snapshot(参考="补充").retelling
+    assert not snapshot(答案='<img src="a.png">').retelling

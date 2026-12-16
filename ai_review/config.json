@@ -6,6 +6,7 @@
   "enter_flip": false,
   "auto_rate": false,
   "rate_delay": 3,
+  "rating_delays": {},
   "shortcut": "Ctrl+Enter",
   "provider": "OpenAI Compatible",
   "base_url": "",

@@ -64,7 +64,8 @@ class ReviewerController:
             self._reveal_for_rating()
         elif self.reviewer.state == "answer" and self.rating_button_count is not None:
             if self._rating in self._available:
-                self._countdown.start(self._rating, self.config["rate_delay"])
+                delay = self.config["rating_delays"].get(str(self._rating), self.config["rate_delay"])
+                self._countdown.start(self._rating, delay)
             else:
                 self._cancel_rating()
 

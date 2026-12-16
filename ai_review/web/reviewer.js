@@ -217,11 +217,10 @@
     if (!value || !Number.isInteger(value.rating) || value.rating < 1 || value.rating > 4) return;
     const rating = document.createElement("div");
     rating.className = "ai-review__rating";
-    rating.textContent = `${t(`rating_${value.rating}`, String(value.rating))} · ${value.rating}/4`;
+    const label = t(`rating_${value.rating}`, String(value.rating));
+    const verdict = t(`correctness_${value.correctness}`, value.correctness || "");
+    rating.textContent = `${label} · ${value.rating}/4  |  ${verdict}`;
     resultBox.append(rating);
-    const correctness = document.createElement("p");
-    correctness.textContent = t(`correctness_${value.correctness}`, value.correctness || "");
-    resultBox.append(correctness);
     if (payload.show_explanation && typeof value.explanation === "string" && value.explanation) {
       const explanation = document.createElement("p");
       explanation.textContent = value.explanation;
@@ -331,6 +330,10 @@
       status.textContent = t("learning_cancelled");
       if (ragStatus) ragStatus.textContent = "";
     }
+    else if (payload.status === "ready" && payload.retelling) {
+      status.textContent = t("status_retelling") +
+        (payload.image_count ? " " + format(t("status_images"), { count: payload.image_count }) : "");
+    }
     else if (payload.status === "ready" && payload.image_count) {
       status.textContent = format(t("status_images"), { count: payload.image_count });
     }
@@ -348,7 +351,7 @@
       graded = true;
       const value = payload.result;
       if (ragStatus && value.rag_status) ragStatus.textContent = t("rag_" + value.rag_status);
-      status.textContent = format(t("status_complete", "Suggested rating: {rating} / 4"), { rating: value.rating });
+      status.textContent = "";
       displayedResult = value;
       displayOptions = payload;
       renderResult(value, payload);

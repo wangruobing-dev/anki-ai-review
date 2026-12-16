@@ -391,7 +391,9 @@ def _enhanced_cloze_question(preview: Element) -> str:
         if isinstance(node, str):
             return node
         if node.tag == "span" and "cloze-inactive" in node.classes and "data-ordinal" in node.attrs:
-            return "[…]"
+            return "【其他卡片，不考】"
+        if node.tag == "span" and "cloze" in node.classes and "data-cloze" in node.attrs:
+            return "【本次填空】" + plain_text(node)
         return Element(node.tag, node.attrs, [masked(child) for child in node.children])
     return plain_text(masked(preview))
 
@@ -490,8 +492,19 @@ def _extract(card: "Card", result: CardContext, field_mappings: dict | None, ima
             if prefix != "cloze" and field:
                 targets = (_field_text(fields[field], images, "target"),)
         else:
+            fields = dict(card.note().items())
+            if (result.note_type == "问答@冰" and result.template == "问答题-Basic"
+                    and "答案" in fields and fields.get("问题")
+                    and all(EMPTY_FIELD.fullmatch(raw.replace("&nbsp;", " "))
+                            for name, raw in fields.items() if name != "问题")
+                    and not (_has_interaction(front) or _has_interaction(back)
+                             or _audio(render.answer_av_tags) or has_media(back, ignore_images=True))):
+                source = _field_text(fields["问题"], images)
+                if source and _visible_text(source, question):
+                    return replace(result, question="请用自己的话概括这条笔记的核心意思。",
+                                   targets=(source,), supported=True, retelling=True)
             targets, context, reason = _standard_target(
-                front, back, template, notetype["tmpls"], dict(card.note().items()), question,
+                front, back, template, notetype["tmpls"], fields, question,
                 mappings.get(result.note_type, NO_MAPPING),
                 _audio(render.answer_av_tags) or bool(AUDIO_MARKER.search(render.answer_text)), images,
             )
@@ -507,7 +520,8 @@ def _extract(card: "Card", result: CardContext, field_mappings: dict | None, ima
     context = "\n".join(dict.fromkeys(
         line for value in (context, *supplementary) for line in value.splitlines() if line
     ))
-    return replace(result, targets=targets, context=context, supported=True)
+    return replace(result, targets=targets, context=context, supported=True,
+                   original_cloze=notetype["type"] == MODEL_CLOZE)
 
 
 def extract_card_context(card: "Card", field_mappings: dict | None = None) -> CardContext:

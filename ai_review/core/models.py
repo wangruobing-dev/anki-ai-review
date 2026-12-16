@@ -18,4 +18,6 @@ class CardContext:
     deck: str = ""
     tags: tuple[str, ...] = ()
     images: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+    retelling: bool = False
+    original_cloze: bool = False
     media_dir: str = field(default="", repr=False)

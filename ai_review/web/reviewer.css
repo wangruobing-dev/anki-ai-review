@@ -32,6 +32,7 @@
 .ai-review [data-ai-learning] table { border-collapse: collapse; }
 .ai-review [data-ai-learning] th, .ai-review [data-ai-learning] td { border: 1px solid var(--ai-review-border); padding: 0.3em 0.5em; }
 .ai-review__actions button, .ai-review [data-ai-action="retry"] { padding: 0.35em 0.8em; border: 1px solid var(--ai-review-border); border-radius: 5px; background: transparent; }
+.ai-review__status:empty { display: none; }
 .ai-review__status { min-height: 1.4em; margin: 0.55em 0 0; }
 .ai-review__result { border-top: 1px solid var(--ai-review-border); margin-top: 0.65em; padding-top: 0.65em; overflow-wrap: anywhere; }
 .ai-review__result ul { margin: 0.25em 0 0.6em; padding-left: 1.4em; }

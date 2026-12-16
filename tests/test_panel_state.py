@@ -54,7 +54,9 @@ receive({status:'ready',card_id:1,session_id:'a',expanded:false,enabled:true,rat
 assert(content.hidden); click('toggle'); assert(!content.hidden); assert.equal(toggle.attrs['aria-expanded'],'true');
 answer.value='A'; click('submit'); assert(calls.at(-1).startsWith('ai-review:submit:'));
 receive({status:'loading',expanded:false,rating_button_count:null}); assert(!content.hidden);
-receive({status:'complete',expanded:false,show_explanation:true,show_missing:true,rating_button_count:null,result:{rating:3,correctness:'correct',explanation:'<img onerror=alert(1)>',missing_points:['<b>unsafe</b>'],incorrect_points:[]}});
+receive({status:'complete',locale:{rating_3:'良好',correctness_correct:'正确'},expanded:false,show_explanation:true,show_missing:true,rating_button_count:null,result:{rating:3,correctness:'correct',explanation:'<img onerror=alert(1)>',missing_points:['<b>unsafe</b>'],incorrect_points:[]}});
+assert.equal(nodes['[data-ai-status]'].textContent, '');
+assert.equal(box.children[0].textContent, '良好 · 3/4  |  正确');
 assert(!content.hidden); assert(!box.hidden); assert(box.children.some(x=>x.textContent==='<img onerror=alert(1)>'));
 assert(box.children.some(x=>x.children && x.children.some(y=>y.textContent==='<b>unsafe</b>')));
 receive({status:'rating_buttons',expanded:false,rating_button_count:2});

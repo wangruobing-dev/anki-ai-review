@@ -132,3 +132,24 @@ def test_auto_reveal_after_regular_submit(review, action):
     else:
         button.start.assert_not_called()
         c.reviewer._answerCard.assert_not_called()
+
+
+@pytest.mark.parametrize("rating,delay", [(1, 8), (2, 6), (3, 4), (4, 0)])
+def test_individual_delays(review, rating, delay):
+    c = review
+    c.config = normalize_config({**c.config, "rate_delay": 4,
+                                 "rating_delays": {"1": 8, "2": 6, "4": 0}})
+    button = enter(c)
+    complete(c, rating)
+    button.start.assert_not_called()
+    c.reviewer.state = "answer"
+    c.on_answer_buttons(tuple((i, str(i)) for i in range(1, 5)), c.reviewer, c.reviewer.card)
+    button.start.assert_called_once_with(rating, delay)
+    c.before_rating((True, 2), c.reviewer, c.reviewer.card)
+    c._finish_rating(button)
+    c.reviewer._answerCard.assert_not_called()
+
+
+def test_invalid_delays_never_enable_immediate_rating():
+    cfg = normalize_config({"rating_delays": {"1": False, "2": -1, "3": 61, "4": "0"}})
+    assert cfg["rating_delays"] == {}
