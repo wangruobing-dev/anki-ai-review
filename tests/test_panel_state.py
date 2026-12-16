@@ -40,13 +40,13 @@ def test_panel_state_in_javascript():
 const fs = require('fs'), assert = require('assert');
 function node() { return {hidden:false, checked:false, value:'', textContent:'', className:'', dataset:{}, children:[], handlers:{}, attrs:{},
   replaceChildren(){this.children=[]}, append(...xs){this.children.push(...xs)},
-  setAttribute(k,v){this.attrs[k]=v}, addEventListener(k,f){this.handlers[k]=f}, focus(){},
+  setAttribute(k,v){this.attrs[k]=v}, addEventListener(k,f){this.handlers[k]=f}, focus(){},blur(){},
   get childElementCount(){return this.children.length}}; }
 const selectors = ['[data-ai-answer]','[data-ai-learning]','[data-ai-status]','[data-ai-result]', '[data-ai-action="retry"]', '[data-ai-content]', '[data-ai-action="toggle"]', '[data-ai-action="enabled"]', '[data-ai-label="title"]', '[data-ai-label="enabled"]', '[data-ai-action="submit"]', '[data-ai-action="clear"]'];
 const nodes = Object.fromEntries(selectors.map(s=>[s,node()]));
 const panel=node(); panel.querySelector=s=>nodes[s]; panel.contains=()=>true;
 const calls=[]; global.pycmd=x=>calls.push(x); global.window={AIReviewInitialExpanded:false};
-global.document={readyState:'complete',getElementById:()=>panel,addEventListener(){},createElement:()=>node()};
+global.document={readyState:'complete',getElementById:()=>panel,addEventListener(k,f){this[k]=f},createElement:()=>node()};
 eval(fs.readFileSync(process.argv[1],'utf8'));
 const receive=window.AIReview.receive, content=nodes['[data-ai-content]'], box=nodes['[data-ai-result]'], answer=nodes['[data-ai-answer]'], toggle=nodes['[data-ai-action="toggle"]'], retry=nodes['[data-ai-action="retry"]'];
 function click(action, trusted=true){panel.handlers.click({isTrusted:trusted,target:{closest:()=>({dataset:{aiAction:action}})}})}
@@ -77,6 +77,30 @@ receive({status:'ready',card_id:2,session_id:'c',enabled:false,expanded:true,rat
 assert(content.hidden); const n=calls.length; answer.value='A'; click('submit'); click('toggle'); assert.equal(calls.length,n); assert(content.hidden);
 click('submit',false); assert.equal(calls.length,n);
 const enabled=nodes['[data-ai-action=\"enabled\"]']; enabled.checked=true; enabled.handlers.change({isTrusted:true}); assert.equal(calls.at(-1),'ai-review:toggle:1');
+receive({status:'ready',card_id:3,session_id:'d',enabled:true,enter_flip:true,auto_rate:true});
+const key={target:answer,key:'Enter',ctrlKey:false,altKey:false,shiftKey:false,metaKey:false,
+  isTrusted:true,preventDefault(){},stopImmediatePropagation(){}};
+const count=calls.length;
+document.keydown(key);
+answer.value="hello";
+for (const extra of [{shiftKey:true},{repeat:true},{isComposing:true},{keyCode:229},{isTrusted:false}])
+  document.keydown({...key,...extra});
+assert.equal(calls.length,count);
+document.keydown(key);
+assert(calls.at(-1).startsWith("ai-review:enter:"));
+answer.handlers.input();
+assert.equal(calls.at(-1),"ai-review:stop-rating");
+receive({status:'ready',enter_flip:false,auto_rate:true});
+document.keydown(key);
+assert(calls.at(-1).startsWith("ai-review:submit:"));
+click('submit');
+assert(calls.at(-1).startsWith("ai-review:submit:"));
+receive({status:'ready',enter_flip:false,auto_rate:false});
+const old=calls.length;
+document.keydown(key);
+assert.equal(calls.length,old);
+document.keydown({...key,ctrlKey:true});
+assert(calls.at(-1).startsWith("ai-review:submit:"));
 const after=calls.length; enabled.handlers.change({isTrusted:false}); assert.equal(calls.length,after);
 """
     result = subprocess.run([node, "-e", js, str(script)], capture_output=True, text=True)

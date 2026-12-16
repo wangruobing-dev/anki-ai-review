@@ -28,6 +28,7 @@ def _install():
     gui_hooks.reviewer_did_show_question.append(_controller.on_question)
     gui_hooks.reviewer_did_show_answer.append(_controller.on_answer)
     gui_hooks.reviewer_will_init_answer_buttons.append(_controller.on_answer_buttons)
+    gui_hooks.reviewer_will_answer_card.append(_controller.before_rating)
     gui_hooks.reviewer_will_end.append(_controller.on_review_end)
 
 

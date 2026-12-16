@@ -1,5 +1,6 @@
-"""Extract a text-only grading snapshot through the active Anki Card."""
+"""Extract a grading snapshot through the active Anki Card."""
 
+from urllib.parse import unquote
 import re
 from collections.abc import Iterable
 from dataclasses import replace
@@ -178,8 +179,39 @@ def _visible_fields(
     return found
 
 
-def _field_text(raw: str) -> str:
+class _Images:
+    """Replace visible images with stable references shared by templates and fields."""
+    def __init__(self):
+        self.items = {}
+
+    def prepare(self, root, role):
+        for node in elements(root):
+            if node.tag != "img":
+                continue
+            src = node.attrs.get("src", "")
+            name = src if src.startswith("data:") else unquote(src)
+            if name not in self.items:
+                if role is None:
+                    continue
+                self.items[name] = (len(self.items) + 1, role)
+            index, original = self.items[name]
+            if role == "target":
+                self.items[name] = (index, role)
+            node.tag = "span"
+            node.children = [f" [Image {index}] "]
+        return root
+
+    def snapshot(self, result, card):
+        if not self.items or not result.supported:
+            return result
+        images = tuple((role, src) for src, (_, role) in self.items.items())
+        return replace(result, images=images, media_dir=str(card.col.media.dir()))
+
+
+def _field_text(raw: str, images=None, role=None) -> str:
     tree = rendered_html(raw)
+    if images:
+        images.prepare(tree, role)
     if has_media(tree) or AUDIO_MARKER.search(raw):
         return ""
     return plain_text(tree)
@@ -199,13 +231,13 @@ def _visible_text(value: str, rendered: str) -> bool:
     return bool(re.search(start + re.escape(value) + end, rendered))
 
 
-def _mapped_context(mapping: dict, fields: dict[str, str], question: str, target: str) -> str:
+def _mapped_context(mapping: dict, fields: dict[str, str], question: str, target: str, images: _Images) -> str:
     names = mapping.get("context")
     if not isinstance(names, list):
         return ""
     return "\n".join(dict.fromkeys(
         value for name in names
-        if isinstance(name, str) and name != mapping["answer"] and (value := _field_text(fields.get(name, "")))
+        if isinstance(name, str) and name != mapping["answer"] and (value := _field_text(fields.get(name, ""), images, "context"))
         and _normalized(value) != _normalized(target) and not _visible_text(value, question)
     ))
 
@@ -231,6 +263,7 @@ def _standard_target(
     question: str,
     mapping: object,
     answer_audio: bool,
+    images: _Images,
 ) -> tuple[tuple[str, ...], str, str]:
     front_fields = _visible_fields(*_template_slots(template["qfmt"], fields))
     back_template, back_slots = _template_slots(template["afmt"], fields)
@@ -239,11 +272,11 @@ def _standard_target(
     back_text = plain_text(answer_region)
     if mapping is not NO_MAPPING:
         name = mapping.get("answer") if isinstance(mapping, dict) else None
-        if not isinstance(name, str) or not (value := _field_text(fields.get(name, ""))):
+        if not isinstance(name, str) or not (value := _field_text(fields.get(name, ""), images)):
             return (), "", "invalid_mapping"
         if name not in front_fields and "answer" in back_fields.get(name, ()):
             if _visible_text(value, back_text) and _normalized(value) != _normalized(question):
-                return (value,), _mapped_context(mapping, fields, question, value), ""
+                return (value,), _mapped_context(mapping, fields, question, value, images), ""
         # A note-type mapping for the forward card must not become the target on its reverse.
         if name not in front_fields or not _answer_on_other_template(name, templates, template, fields):
             return (), "", "invalid_mapping"
@@ -260,7 +293,7 @@ def _standard_target(
         if name in front_fields:
             continue
         raw = fields[name]
-        field = rendered_html(raw)
+        field = images.prepare(rendered_html(raw), None)
         value = plain_text(field)
         has_nontext = has_media(field) or bool(AUDIO_MARKER.search(raw))
         if roles == {"context"}:
@@ -391,7 +424,7 @@ def _yunshen_context(result: CardContext, front: Element, back: Element, fields:
     return replace(result, question=cue, targets=(definition,), supported=True)
 
 
-def _extract(card: "Card", result: CardContext, field_mappings: dict | None) -> CardContext:
+def _extract(card: "Card", result: CardContext, field_mappings: dict | None, images: _Images) -> CardContext:
     notetype = card.note_type()
     template = card.template()
     result = replace(result, note_type=notetype["name"], template=template["name"])
@@ -402,6 +435,8 @@ def _extract(card: "Card", result: CardContext, field_mappings: dict | None) -> 
     question_html = render.question_text
     front = rendered_html(TYPE_ANSWER.sub("", question_html))
     back = rendered_html(TYPE_ANSWER.sub("", render.answer_text))
+    images.prepare(front, "question")
+    images.prepare(back, "back")
     mappings = field_mappings if isinstance(field_mappings, dict) else {}
     if notetype["type"] == MODEL_STD and result.note_type == "1云深成语【加密】+" and result.template == "云深":
         return _yunshen_context(result, front, back, dict(card.note().items()), mappings.get(result.note_type, NO_MAPPING))
@@ -418,6 +453,7 @@ def _extract(card: "Card", result: CardContext, field_mappings: dict | None) -> 
             if reason := _enhanced_cloze_content_error(fields["Content"], result.ord + 1):
                 return replace(result, reason=reason)
             preview = _preview_typed_cloze(card, notetype, template, "Content")
+            images.prepare(preview, "question")
             _remove_empty_cloze_masks(preview, result.ord + 1)
             if has_media(preview, ignore_images=True) or AUDIO_MARKER.search(fields["Content"]):
                 return replace(result, reason="media_required")
@@ -432,7 +468,7 @@ def _extract(card: "Card", result: CardContext, field_mappings: dict | None) -> 
     targets: tuple[str, ...] = ()
     context = ""
     if notetype["type"] == MODEL_CLOZE:
-        targets, context = extract_cloze_targets(preview if enhanced else front, result.ord + 1)
+        targets, context = extract_cloze_targets(preview if enhanced else front, result.ord + 1, images.prepare)
         if enhanced:
             # Other ordinals are masked by the known template's default behavior.
             context = ""
@@ -441,7 +477,8 @@ def _extract(card: "Card", result: CardContext, field_mappings: dict | None) -> 
             prefix, field = _typed_field(question_html, dict(card.note().items()))
             if prefix == "cloze" and field:
                 preview = _preview_typed_cloze(card, notetype, template, field)
-                targets, context = extract_cloze_targets(preview, result.ord + 1)
+                images.prepare(preview, "question")
+                targets, context = extract_cloze_targets(preview, result.ord + 1, images.prepare)
     else:
         marked = [node for node in elements(back) if ANSWER_MARKER in node.attrs]
         if marked:
@@ -451,12 +488,12 @@ def _extract(card: "Card", result: CardContext, field_mappings: dict | None) -> 
             fields = dict(card.note().items())
             prefix, field = _typed_field(question_html, fields)
             if prefix != "cloze" and field:
-                targets = (_field_text(fields[field]),)
+                targets = (_field_text(fields[field], images, "target"),)
         else:
             targets, context, reason = _standard_target(
                 front, back, template, notetype["tmpls"], dict(card.note().items()), question,
                 mappings.get(result.note_type, NO_MAPPING),
-                _audio(render.answer_av_tags) or bool(AUDIO_MARKER.search(render.answer_text)),
+                _audio(render.answer_av_tags) or bool(AUDIO_MARKER.search(render.answer_text)), images,
             )
             if reason:
                 return replace(result, reason=reason)
@@ -477,7 +514,8 @@ def extract_card_context(card: "Card", field_mappings: dict | None = None) -> Ca
     """Read the active card on Anki's collection thread before starting network work."""
     result = CardContext(card_id=card.id, note_id=card.nid, ord=card.ord)
     try:
-        return _extract(card, result, field_mappings)
+        images = _Images()
+        return images.snapshot(_extract(card, result, field_mappings, images), card)
     except Exception:
         # A broken template or another add-on's rendering hook must not interrupt review.
         return replace(result, reason="card_context_error")

@@ -11,6 +11,73 @@ from ..ui.settings import load_locale, normalize_config, normalize_panel_layout,
 
 
 class ReviewerController:
+    _countdown = None
+    _rating = None
+    _token = None
+    _available = ()
+    _flip_pending = False
+
+    def _cancel_rating(self):
+        button, self._countdown = self._countdown, None
+        self._rating = self._token = None
+        self._flip_pending = False
+        if button is not None:
+            button.stop()
+
+    def before_rating(self, decision, reviewer, card):
+        self._cancel_rating()
+        return decision
+
+    def _current(self):
+        reviewer = self.reviewer
+        return (reviewer is not None and reviewer is self.mw.reviewer
+                and self.mw.state == "review" and self.mw.isActiveWindow()
+                and getattr(reviewer.card, "id", None) == self.session.card_id
+                and self.session.session_id == self._token
+                and self.config["enabled"] and self.config["auto_rate"]
+                and not getattr(reviewer, "auto_advance_enabled", False))
+
+    def _reveal_for_rating(self):
+        if self._flip_pending:
+            return
+        reviewer, button = self.reviewer, self._countdown
+        self._flip_pending = True
+
+        # Match Anki's typed-answer flow, checking the card again after the web callback.
+        def reveal(value):
+            if self._countdown is not button:
+                return
+            self._flip_pending = False
+            if not self._current():
+                self._cancel_rating()
+            elif reviewer.state == "question":
+                reviewer._onTypedAnswer(value)
+
+        reviewer.web.evalWithCallback("getTypedAnswer();", reveal)
+
+    def _start_if_ready(self):
+        if self._countdown is None or self._rating is None:
+            return
+        if not self._current():
+            self._cancel_rating()
+        elif self.reviewer.state == "question":
+            self._reveal_for_rating()
+        elif self.reviewer.state == "answer" and self.rating_button_count is not None:
+            if self._rating in self._available:
+                self._countdown.start(self._rating, self.config["rate_delay"])
+            else:
+                self._cancel_rating()
+
+    def _finish_rating(self, button):
+        if self._countdown is not button or button is None:
+            return
+        rating = self._rating
+        valid = (self._current() and self.reviewer.state == "answer"
+                 and rating in self._available and self._countdown.isVisible())
+        self._cancel_rating()
+        if valid:
+            self.reviewer._answerCard(rating)
+
     def __init__(self, mw, addon_name):
         from ..adapters.card_context import extract_card_context
         from ..providers.openai_compatible import grade, learn
@@ -103,6 +170,8 @@ class ReviewerController:
         )
 
     def on_question(self, card):
+        self._cancel_rating()
+        self._available = ()
         self.reviewer = getattr(self.mw, "reviewer", None)
         self.rating_button_count = None
         self.session.show_question(card)
@@ -110,16 +179,19 @@ class ReviewerController:
     def on_answer(self, card):
         # Do not copy the rendered answer into the plugin panel. The card's own
         # native back side is still shown by Anki as usual.
-        return None
+        self._start_if_ready()
 
     def on_review_end(self):
+        self._cancel_rating()
         self.session.end()
         self.reviewer = None
 
     def on_answer_buttons(self, buttons_tuple, reviewer, card):
         if (self.session.session_id and self.session.card_id == getattr(card, "id", None)
                 and reviewer is self.reviewer):
+            self._available = tuple(button[0] for button in buttons_tuple)
             self.rating_button_count = len(buttons_tuple)
+            self._start_if_ready()
             self._render_state({"status": "rating_buttons"})
         return buttons_tuple
 
@@ -135,6 +207,8 @@ class ReviewerController:
             "show_explanation": self.config["show_explanation"],
             "show_missing": self.config["show_missing"],
             "shortcut": self.config["shortcut"],
+            "enter_flip": self.config["enter_flip"],
+            "auto_rate": self.config["auto_rate"],
             "rating_button_count": self.rating_button_count,
             "panel_mode": self.config["panel_mode"],
             "panel_layout": self.config["panel_layout"],
@@ -142,15 +216,31 @@ class ReviewerController:
         payload = json.dumps(display_state, ensure_ascii=False, separators=(",", ":"))
         web.eval(f"window.AIReview && window.AIReview.receive({payload});")
 
+        if state["status"] == "complete" and self._countdown is not None:
+            rating = state["result"].get("rating")
+            if type(rating) is int and 1 <= rating <= 4:
+                self._rating = rating
+                self._countdown.show_ready()
+                self._start_if_ready()
+            else:
+                self._cancel_rating()
+        elif state["status"] in ("error", "unsupported"):
+            self._cancel_rating()
+
     def on_js_message(self, handled, message, context):
         if not self._is_reviewer(context) or not isinstance(message, str):
             return handled
+        if message == "ai-review:stop-rating":
+            self._cancel_rating()
+            return (True, None)
         if message == "ai-review:clear":
+            self._cancel_rating()
             # Rotate the session token so an in-flight result cannot reappear.
             self.session.update_config(self._runtime_config())
             return (True, None)
         learn_prefix = "ai-review:learn:"
         if message.startswith(learn_prefix):
+            self._cancel_rating()
             try:
                 payload = json.loads(message[len(learn_prefix):])
             except (TypeError, ValueError):
@@ -183,7 +273,8 @@ class ReviewerController:
                 # Moving or resizing the panel must not reset the review session.
                 self.config = updated
             return (True, None)
-        prefix = "ai-review:submit:"
+        flip = message.startswith("ai-review:enter:") and self.config["enter_flip"]
+        prefix = "ai-review:enter:" if flip else "ai-review:submit:"
         if not message.startswith(prefix):
             return handled
         try:
@@ -194,20 +285,42 @@ class ReviewerController:
             return (True, None)
         # Context and target are derived from the current Card in Python;
         # JS-supplied card contents are never accepted.
-        self.session.submit(
+        self._cancel_rating()
+        reviewer = self.reviewer
+        question = (reviewer is not None and context is reviewer and reviewer is self.mw.reviewer
+                    and self.mw.state == "review" and reviewer.state == "question"
+                    and self.mw.isActiveWindow() and getattr(reviewer.card, "id", None) == payload["card_id"]
+                    and self.session.session_id == payload["session_id"])
+        if question and self.config["auto_rate"]:
+            self._token = payload["session_id"]
+            if self._current():
+                from ..ui.countdown import RatingCountdown
+                self._countdown = RatingCountdown(
+                    reviewer, self._cancel_rating, self._finish_rating, self.locale()
+                )
+        accepted = self.session.submit(
             card_id=payload["card_id"],
             session_id=payload["session_id"],
             answer=payload["answer"],
         )
+        if not accepted:
+            self._cancel_rating()
+        elif flip and question and reviewer.state == "question" and self.session.session_id == payload["session_id"]:
+            if self._countdown is not None:
+                self._reveal_for_rating()
+            else:
+                reviewer._getTypedAnswer()
         return (True, None)
 
     def settings_saved(self, config):
+        self._cancel_rating()
         self.config = normalize_config(config)
         self.session.update_config(self._runtime_config())
         if getattr(self, "menu_action", None) is not None:
             self.menu_action.setText(self.locale()["settings"])
 
     def open_settings(self):
+        self._cancel_rating()
         return open_settings(self.mw, self.addon_name, self.settings_saved, self.session, self.knowledge_db_path)
 
     def locale(self):

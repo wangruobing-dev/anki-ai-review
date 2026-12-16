@@ -21,6 +21,9 @@ DEFAULT_CONFIG = {
     "language": "auto",
     "reply_language": "zh-CN",
     "expanded": True,
+    "enter_flip": False,
+    "auto_rate": False,
+    "rate_delay": 3,
     "shortcut": "Ctrl+Enter",
     "provider": "OpenAI Compatible",
     "base_url": "",
@@ -50,7 +53,7 @@ _ENUMS = {
     "strictness": {"normal", "strict", "lenient"},
     "panel_mode": {"floating", "bottom"},
 }
-_BOOLEANS = {"enabled", "expanded", "show_explanation", "show_missing", "debug"}
+_BOOLEANS = {"enter_flip", "auto_rate", "enabled", "expanded", "show_explanation", "show_missing", "debug"}
 _STRINGS = {"shortcut", "provider", "base_url", "api_key", "model", "prompt"}
 _PANEL_LAYOUT_RANGES = {
     "x": (0, 10000), "y": (0, 10000),
@@ -100,6 +103,9 @@ def normalize_config(value):
         result["knowledge_retrieval"] = deepcopy(retrieval)
     result["learning"] = learning_options(source)
     result["panel_layout"] = normalize_panel_layout(source.get("panel_layout"))
+    delay = source.get("rate_delay")
+    if type(delay) is int and 1 <= delay <= 60:
+        result["rate_delay"] = delay
     ranges = {"temperature": (0.0, 2.0), "max_tokens": (1, 131072), "timeout": (1, 600)}
     for key, (low, high) in ranges.items():
         candidate = source.get(key)
@@ -228,6 +234,18 @@ def open_settings(mw, addon_module, on_saved=None, review_session=None, knowledg
     general.addRow(expanded)
     shortcut = QLineEdit(config["shortcut"])
     general.addRow(text["shortcut"], shortcut)
+    enter_flip = QCheckBox(text["enter_flip"])
+    auto_rate = QCheckBox(text["auto_rate"])
+    rate_delay = QSpinBox()
+    rate_delay.setRange(1, 60)
+    enter_flip.setChecked(config["enter_flip"])
+    auto_rate.setChecked(config["auto_rate"])
+    rate_delay.setValue(config["rate_delay"])
+    rate_delay.setEnabled(auto_rate.isChecked())
+    auto_rate.toggled.connect(rate_delay.setEnabled)
+    general.addRow(enter_flip)
+    general.addRow(auto_rate)
+    general.addRow(text["rate_delay"], rate_delay)
     panel_mode = QComboBox()
     for key in ("floating", "bottom"):
         panel_mode.addItem(text["panel_mode_" + key], key)
@@ -599,6 +617,8 @@ def open_settings(mw, addon_module, on_saved=None, review_session=None, knowledg
             **(knowledge_widget.config_updates() if knowledge_widget is not None else {}),
             "enabled": enabled.isChecked(), "language": language.currentData(),
             "reply_language": reply_language.currentData(), "expanded": expanded.isChecked(),
+            "enter_flip": enter_flip.isChecked(), "auto_rate": auto_rate.isChecked(),
+            "rate_delay": rate_delay.value(),
             "shortcut": shortcut.text(), "provider": provider.text(),
             "panel_mode": panel_mode.currentData(),
             "panel_layout": {**{key: spin.value() for key, spin in panel_spins.items()},
@@ -673,6 +693,9 @@ def open_settings(mw, addon_module, on_saved=None, review_session=None, knowledg
         language.setCurrentIndex(max(0, language.findData(defaults["language"])))
         reply_language.setCurrentIndex(max(0, reply_language.findData(defaults["reply_language"])))
         expanded.setChecked(defaults["expanded"])
+        enter_flip.setChecked(defaults["enter_flip"])
+        auto_rate.setChecked(defaults["auto_rate"])
+        rate_delay.setValue(defaults["rate_delay"])
         shortcut.setText(defaults["shortcut"])
         panel_mode.setCurrentIndex(max(0, panel_mode.findData(defaults["panel_mode"])))
         for key, spin in panel_spins.items():

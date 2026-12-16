@@ -1,6 +1,7 @@
 # Privacy / 隐私说明
 
 - AI Review does not need a separate AI Review account. An API request is made when the user requests evaluation or a connection test.
+- Grading and AI learning include original card image bytes, potentially including embedded metadata. 评估和 AI 学习会将卡片原图（可能含照片元数据）发送给所配置的服务。
 - Evaluation sends the current question, identified answer targets, available contextual text, the submitted answer, grading instructions, and language/strictness settings to the configured service. The connection test sends a short test message. Review service terms and avoid submitting sensitive material unless appropriate.
 - The service may process, retain, or charge for requests according to its own policies. AI confidence is self-reported.
 - API keys are stored locally in Anki add-on configuration, not protected by a dedicated secret vault. Protect backups and access to that directory. The key is sent in the authorization header to the configured endpoint; HTTPS is recommended.

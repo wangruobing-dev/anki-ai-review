@@ -22,6 +22,7 @@
   let lastAnswer = "";
   let strings = window.AIReviewLocale || {};
   let isEnabled = true;
+  let enterFlip = false, autoRate = false, ratingPending = false;
   let shortcut = "Ctrl+Enter";
   let displayedResult = null;
   let displayOptions = null;
@@ -249,6 +250,8 @@
       if (!isEnabled) content.hidden = true;
       syncFloatingHeight();
     }
+    enterFlip = payload.enter_flip ?? enterFlip;
+    autoRate = payload.auto_rate ?? autoRate;
     if (typeof payload.shortcut === "string") shortcut = payload.shortcut;
     if (payload.panel_mode !== undefined || payload.panel_layout !== undefined) {
       applyLayout({mode: payload.panel_mode ?? layout.mode, ...(payload.panel_layout || {})});
@@ -272,6 +275,7 @@
     const newSession = payload.card_id !== undefined && payload.session_id !== undefined &&
       (payload.card_id !== cardId || payload.session_id !== sessionId);
     if (newSession) {
+      ratingPending = false;
       content.hidden = !isEnabled || payload.expanded === false;
       toggle.setAttribute("aria-expanded", String(!content.hidden));
       syncFloatingHeight();
@@ -327,6 +331,9 @@
       status.textContent = t("learning_cancelled");
       if (ragStatus) ragStatus.textContent = "";
     }
+    else if (payload.status === "ready" && payload.image_count) {
+      status.textContent = format(t("status_images"), { count: payload.image_count });
+    }
     else if (payload.status === "ready") status.textContent = t("status_ready", "Enter an answer and request a review.");
     else if (payload.status === "unsupported") status.textContent = payload.error
       ? t(`error_${payload.error}`, t("status_unsupported", "This card is not supported."))
@@ -368,12 +375,16 @@
     pycmd("ai-review:learn:" + JSON.stringify({card_id: cardId, session_id: sessionId, feature, response, mode}));
   }
   answer.addEventListener("input", () => {
+    if (ratingPending) {
+      ratingPending = false;
+      pycmd("ai-review:stop-rating");
+    }
     if (displayedResult && !awaitingFollowUp && answer.value.trim() !== lastAnswer) {
       clearResult();
       status.textContent = t("status_ready");
     }
   });
-  function submit(event) {
+  function submit(event, flip = false) {
     if (event && !event.isTrusted) return;
     if (!isEnabled || busy || !Number.isInteger(cardId) || typeof sessionId !== "string") return;
     const value = answer.value.trim();
@@ -385,7 +396,12 @@
     lastAnswer = value;
     status.textContent = t("status_loading", "Reviewing…");
     clearResult();
-    pycmd("ai-review:submit:" + JSON.stringify({ card_id: cardId, session_id: sessionId, answer: value }));
+    ratingPending = autoRate;
+    if (autoRate || flip) {
+      answer.blur();
+      if (document.activeElement && panel.contains(document.activeElement)) document.activeElement.blur();
+    }
+    pycmd((flip ? "ai-review:enter:" : "ai-review:submit:") + JSON.stringify({ card_id: cardId, session_id: sessionId, answer: value }));
   }
 
   panel.addEventListener("click", (event) => {
@@ -439,7 +455,11 @@
     if (!panel.contains(event.target)) return;
     // Keep Anki's global flip/rating shortcuts from consuming text input.
     event.stopImmediatePropagation();
-    if (matchesShortcut(shortcut, event)) {
+    if (event.isComposing || event.keyCode === 229) return;
+    if ((enterFlip || autoRate) && event.target === answer && matchesShortcut("Enter", event)) {
+      event.preventDefault();
+      if (!event.repeat) submit(event, enterFlip);
+    } else if (matchesShortcut(shortcut, event)) {
       event.preventDefault();
       submit(event);
     }

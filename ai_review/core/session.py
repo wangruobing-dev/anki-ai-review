@@ -133,6 +133,8 @@ class ReviewSession:
             "session_id": token,
             "enabled": bool(self._config.get("enabled", True)),
         }
+        if supported and getattr(context, "images", ()):
+            state["image_count"] = len(context.images)
         if not supported:
             state["error"] = getattr(context, "reason", "card_context_error") if context else "card_context_error"
         self._emit(state)

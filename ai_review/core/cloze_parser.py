@@ -147,7 +147,7 @@ def _is_inactive_cloze(node: Element) -> bool:
     return node.tag == "span" and "cloze-inactive" in node.classes and "data-ordinal" in node.attrs
 
 
-def extract_cloze_targets(question: Element, ordinal: int) -> tuple[tuple[str, ...], str]:
+def extract_cloze_targets(question: Element, ordinal: int, prepare_images=None) -> tuple[tuple[str, ...], str]:
     """Return one answer per native front-side mask and visible inactive context."""
     targets: list[str] = []
     context: list[str] = []
@@ -160,6 +160,8 @@ def extract_cloze_targets(question: Element, ordinal: int) -> tuple[tuple[str, .
                 continue
             payload = node.attrs["data-cloze"]
             answer = rendered_html(payload)
+            if prepare_images:
+                prepare_images(answer, "target")
             if has_media(answer) or AUDIO_MARKER.search(payload):
                 return False
             target = plain_text(answer, mask_clozes=True)

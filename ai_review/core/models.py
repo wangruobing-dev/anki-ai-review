@@ -1,9 +1,9 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True, slots=True)
 class CardContext:
-    """A text-only snapshot of the current card for grading."""
+    """A snapshot of the current card for grading."""
 
     card_id: int
     note_id: int
@@ -17,3 +17,5 @@ class CardContext:
     template: str = ""
     deck: str = ""
     tags: tuple[str, ...] = ()
+    images: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+    media_dir: str = field(default="", repr=False)

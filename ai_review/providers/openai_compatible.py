@@ -8,6 +8,7 @@ from urllib.parse import urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .base import ProviderError
+from .vision import attach, check_images
 from ..core.grading import build_messages, validate_result
 from ..core.reasoning import reasoning_parameter, request_options
 from ..core.learning import build_learning_messages, validate_learning_result
@@ -161,12 +162,23 @@ def _request(config, messages, *, connection_test=False, feature="grading", repo
 def grade(config, context, answer):
     references, status = _scoped_references(config, "grading", context, answer)
     messages = build_messages(config, context, answer, _prompt_references(references)) if references else build_messages(config, context, answer)
-    content = _request(config, messages, report_fallback=True)
+    attach(messages, context, grading=True)
+    try:
+        content = _request(config, messages, report_fallback=True)
+    except ProviderError as exc:
+        if getattr(context, "images", ()) and exc.code == "http_error":
+            raise ProviderError("image_model") from None
+        raise
     try:
         result = json.loads(content)
     except (ValueError, TypeError):
         raise ProviderError("invalid_response") from None
+    check_images(result, context)
     checked = validate_result(result)
+    if getattr(context, "images", ()):
+        checked["explanation"] += "\n" + "\n".join(
+            f"[Image {i}] {text[:500]}" for i, text in enumerate(result["image_observations"], 1)
+        )
     if status != "disabled":
         checked["rag_status"] = status
     if references:
@@ -182,8 +194,9 @@ def grade(config, context, answer):
 
 def learn(config, feature, context, answer="", first_result=None, follow_up=None):
     references, status = _scoped_references(config, feature, context, answer, first_result, follow_up)
-    content = _request(config, build_learning_messages(feature, context, answer, first_result, follow_up,
-                                                        _prompt_references(references), config=config),
+    messages = build_learning_messages(feature, context, answer, first_result, follow_up,
+                                       _prompt_references(references), config=config)
+    content = _request(config, attach(messages, context),
                        feature="follow_up" if feature == "follow_up_feedback" else feature, report_fallback=True)
     try:
         value = json.loads(content)

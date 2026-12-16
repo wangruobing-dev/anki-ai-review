@@ -6,6 +6,9 @@ AI Review stores these options in Anki's local add-on configuration. The API key
 - `language`: `auto`, `zh-CN`, or `en-US` for the interface. `auto` follows Anki's current language.
 - `reply_language`: language requested for the AI's explanation.
 - `expanded`: initial panel state.
+- `enter_flip` (default off) submits and reveals on Enter in the answer box.
+- `auto_rate` (default off) accepts Enter or a review button click on the front, reveals the answer when a valid rating arrives if needed, and records it through Anki after the countdown. Click the countdown or press Esc to cancel.
+- `rate_delay` controls the countdown in seconds (1–60, default 3).
 - `shortcut`: submit shortcut (`Ctrl+Enter`).
 - `panel_mode`: `floating` (default) shows the panel as a draggable, resizable overlay; `bottom` keeps the legacy in-flow panel at the end of the card.
 - `panel_layout`: floating window geometry `x`, `y`, `width`, `height` in pixels and `opacity` (0.2–1). Dragging the header or the resize corner updates these values automatically.

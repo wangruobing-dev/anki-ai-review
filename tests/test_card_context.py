@@ -200,13 +200,13 @@ def test_requires_clear_single_answer_in_multifield_back(collection):
     assert not extract_card_context(card).supported
 
 
-def test_textless_media_question_falls_back(collection):
+def test_image_only_question(collection):
     card = add_cards(collection, collection.models.by_name("Basic"), {
         "Front": '<img src="fake.png">', "Back": "Identify the item",
     })[0]
     context = extract_card_context(card)
-    assert context.targets == ()
-    assert context.reason == "media_required"
+    assert context.targets == ("Identify the item",)
+    assert context.images == (("question", "fake.png"),)
 
 
 def test_basic_question_illustration_does_not_block_a_text_answer(collection):
@@ -216,13 +216,13 @@ def test_basic_question_illustration_does_not_block_a_text_answer(collection):
     })[0]
     context = extract_card_context(card)
     assert context.supported, context.reason
-    assert context.question == "What process converts light into chemical energy?"
+    assert context.question == "What process converts light into chemical energy? [Image 1]"
     assert context.targets == ("Photosynthesis",)
 
 
 @pytest.mark.parametrize("content, reason", [
     ('The capital of France is {{c1::Paris}}. <img src="context.png">', ""),
-    ('<img src="question.png"> {{c1::Paris}}', "media_required"),
+    ('<img src="question.png"> {{c1::Paris}}', ""),
 ])
 def test_native_cloze_with_question_images(collection, content, reason):
     card = add_cards(collection, collection.models.by_name("Cloze"), {"Text": content})[0]
@@ -388,10 +388,10 @@ def test_mapping_can_use_static_answer_with_interactive_question(collection):
     assert extract_card_context(card, {model["name"]: {"answer": "Key"}}).targets == ("Answer",)
 
 
-def test_answer_region_with_unattributed_image_is_unsupported(collection):
+def test_answer_region_with_template_image(collection):
     model = custom_notetype(collection, "{{Cue}}", "{{Key}}<img src=ref.png>", ("Cue", "Key"))
     card = add_cards(collection, model, {"Cue": "Question", "Key": "Caption"})[0]
-    assert not extract_card_context(card).supported
+    assert extract_card_context(card).images == (("back", "ref.png"),)
 
 
 def test_answer_must_be_visible_after_the_rendered_divider(collection):
@@ -493,10 +493,10 @@ def test_enhanced_cloze_refuses_nonmatching_or_ambiguous_templates(collection, n
     assert not extract_card_context(card).supported
 
 
-def test_enhanced_cloze_rejects_media_target_and_nonempty_cloze99(collection):
+def test_enhanced_cloze_image_target_and_nonempty_cloze99(collection):
     model = enhanced_model(collection)
     media = add_cards(collection, model, {"Content": 'Prompt {{c1::<img src="x.png">}}'})[0]
-    assert not extract_card_context(media).supported
+    assert extract_card_context(media).targets == ("[Image 1]",)
     extra = add_cards(collection, model, {"Content": "Prompt {{c1::secret}}", "Cloze99": "{{c1::another}}"})[0]
     assert not extract_card_context(extra).supported
 
@@ -527,3 +527,18 @@ def test_enhanced_rejects_nested_and_multiple_ordinal_cards(collection):
     for content in ("{{c1::outer {{c2::inner}}}}", "{{c1,2::shared}}"):
         cards = add_cards(collection, model, {"Content": content})
         assert cards and all(not extract_card_context(card).supported for card in cards.values())
+
+
+@pytest.mark.parametrize("caption", ["", "厚德楼"])
+@pytest.mark.parametrize("mapped", [False, True])
+def test_image_answer_with_or_without_mapping(collection, caption, mapped):
+    model = custom_notetype(collection, "{{问题}}", "{{FrontSide}}{{#答案}}{{答案}}{{/答案}}", ("问题", "答案"))
+    card = add_cards(collection, model, {
+        "问题": '楼名？<img src="q.png">',
+        "答案": caption + '<img src="a.jpg"><img src="b.png">',
+    })[0]
+    mapping = {model["name"]: {"answer": "答案"}} if mapped else {}
+    ctx = extract_card_context(card, mapping)
+    assert ctx.supported, ctx.reason
+    assert ctx.targets == ((caption + " [Image 2] [Image 3]").strip(),)
+    assert ctx.images == (("question", "q.png"), ("back", "a.jpg"), ("back", "b.png"))
