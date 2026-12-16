@@ -1,6 +1,6 @@
 # AI Review settings
 
-AI Review stores these options in Anki's local add-on configuration. The API key stays on this computer and is sent only to the service configured by the user when they request a grade or test the connection.
+AI Review stores these options in Anki's local add-on configuration. Grading and speech use separate credentials. Each key is sent only to its corresponding service.
 
 - `enabled`: show and enable the review panel.
 - `language`: `auto`, `zh-CN`, or `en-US` for the interface. `auto` follows Anki's current language.
@@ -10,6 +10,9 @@ AI Review stores these options in Anki's local add-on configuration. The API key
 - `auto_rate` (default off) accepts Enter or a review button click on the front, reveals the answer when a valid rating arrives if needed, and records it through Anki after the countdown. Click the countdown or press Esc to cancel.
 - `rating_delays` maps rating keys "1" through "4" to 0–60 seconds. Zero submits immediately, without a cancellation countdown. Missing entries inherit the previous `rate_delay` (default 3 seconds).
 - `shortcut`: submit shortcut (`Ctrl+Enter`).
+- `voice_enabled` (default off) enables Qwen realtime transcription. Set `voice_api_key` to a DashScope key matching `voice_region` (Beijing or Singapore). Choose `voice_language` (zh, en, yue, ja, ko).
+- Hold the lower-left microphone button or `voice_shortcut` (default F2) to stream the default microphone to Alibaba Cloud. Audio is sent while held, even if cancelled later. The add-on does not save audio. Charges may apply.
+- Release to replace the current answer with the final transcript. `voice_submit` (default on) sends it for grading using the existing reveal and rating settings. Turn this off to edit first. Esc cancels during recording or transcription. Reaching 60 seconds cancels the turn.
 - `panel_mode`: `floating` (default) shows the panel as a draggable, resizable overlay; `bottom` keeps the legacy in-flow panel at the end of the card.
 - `panel_layout`: floating window geometry `x`, `y`, `width`, `height` in pixels and `opacity` (0.2–1). Dragging the header or the resize corner updates these values automatically.
 - `provider`, `base_url`, `api_key`, `model`: service label and OpenAI-compatible endpoint settings; the provider label does not select a different protocol.

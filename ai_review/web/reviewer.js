@@ -274,6 +274,7 @@
     const newSession = payload.card_id !== undefined && payload.session_id !== undefined &&
       (payload.card_id !== cardId || payload.session_id !== sessionId);
     if (newSession) {
+      recording = null;
       ratingPending = false;
       content.hidden = !isEnabled || payload.expanded === false;
       toggle.setAttribute("aria-expanded", String(!content.hidden));
@@ -377,7 +378,44 @@
     if (!isEnabled || !Number.isInteger(cardId) || typeof sessionId !== "string") return;
     pycmd("ai-review:learn:" + JSON.stringify({card_id: cardId, session_id: sessionId, feature, response, mode}));
   }
+  let recording = null;
+  function cancelVoice(restore) {
+    if (!recording) return;
+    if (restore) answer.value = recording.previous;
+    recording = null;
+    pycmd("ai-review:voice-cancel");
+  }
+  function voice(token, id, kind, value, autoSubmit) {
+    if (token !== sessionId || !isEnabled || busy) return;
+    if (kind === "start") {
+      recording = {id, previous: answer.value};
+      ratingPending = false;
+      content.hidden = false;
+      toggle.setAttribute("aria-expanded", "true");
+      syncFloatingHeight();
+      return;
+    }
+    if (recording?.id !== id) return;
+    if (kind === "partial") {
+      answer.value = value;
+      answer.scrollTop = answer.scrollHeight;
+      return;
+    }
+    const previous = recording.previous;
+    recording = null;
+    if (kind !== "final" || !value.trim()) {
+      answer.value = previous;
+      if (kind !== "cancel") status.textContent = t("voice_" + kind);
+      return;
+    }
+    answer.value = value.trim();
+    clearResult();
+    status.textContent = "";
+    if (autoSubmit) submit(null, enterFlip);
+    else answer.focus();
+  }
   answer.addEventListener("input", () => {
+    cancelVoice(false);
     if (ratingPending) {
       ratingPending = false;
       pycmd("ai-review:stop-rating");
@@ -389,6 +427,7 @@
   });
   function submit(event, flip = false) {
     if (event && !event.isTrusted) return;
+    if (recording) return;
     if (!isEnabled || busy || !Number.isInteger(cardId) || typeof sessionId !== "string") return;
     const value = answer.value.trim();
     if (!value) { answer.focus(); return; }
@@ -410,6 +449,7 @@
   panel.addEventListener("click", (event) => {
     if (!event.isTrusted) return;
     const action = event.target.closest("[data-ai-action]")?.dataset.aiAction;
+    if (action && action !== "submit") cancelVoice(true);
     if (action === "submit") submit(event);
     else if (["questioning", "follow_up", "explanation"].includes(action)) {
       if (!isEnabled || !Number.isInteger(cardId) || typeof sessionId !== "string") return;
@@ -479,7 +519,7 @@
       event.altKey === modifiers.has("alt") && event.shiftKey === modifiers.has("shift");
   }
 
-  window.AIReview = Object.freeze({ receive: paint });
+  window.AIReview = Object.freeze({ receive: paint, voice });
   content.hidden = !(window.AIReviewInitialExpanded ?? true);
   applyLayout(null);
   enabledSwitch.checked = true;

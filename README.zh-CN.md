@@ -14,7 +14,7 @@ AI Review 是 Anki 桌面插件，可根据用户输入的答案给出 AI 评分
 
 目标环境为 Anki 26.8.1（Python 3.13、Qt 6.11）。Windows 已完成隔离 GUI 验证；macOS、Linux 尚需实机验证，移动端不在支持范围。
 
-1. 下载 [AI Review v1.0.1](https://github.com/wangruobing-dev/anki-ai-review/releases/download/v1.0.1/ai-review-1.0.1.ankiaddon)，用 Anki 打开安装包后重启 Anki。
+1. 下载 [AI Review v1.1.0](https://github.com/wangruobing-dev/anki-ai-review/releases/download/v1.1.0/ai-review-1.1.0.ankiaddon)，用 Anki 打开安装包后重启 Anki。
 2. 在工具菜单打开 AI Review 设置，填写兼容 Chat Completions 的地址、模型和所需密钥，保存并测试连接。例如 DeepSeek 可使用 `https://api.deepseek.com` 和模型 `deepseek-flash`；OpenAI 地址可使用 `https://api.openai.com/v1`。
 3. 复习支持的卡片时输入答案，点击评估或按默认快捷键 `Ctrl+Enter`。查看建议后，使用 Anki 原生按钮评分。不支持的卡片仍可正常复习。
 
@@ -22,9 +22,11 @@ AI Review 是 Anki 桌面插件，可根据用户输入的答案给出 AI 评分
 
 服务商字段是标签，地址和模型决定实际服务；接口参数支持情况因服务而异。界面语言与 AI 回复语言分别设置。界面语言选择“自动”时跟随 Anki。设置中可恢复默认评分提示词，“关于”页提供本地帮助。
 
-## v1.1.0 本地开发版
+## 语音输入
 
-v1.1.0 可在本地构建，尚未发布；上面的公开下载仍指向 v1.0.1。开发版可通过 `python scripts/build.py` 生成本地 `dist/ai-review-1.1.0.ankiaddon`，具体功能和界面以最终验收为准。
+在设置中启用「语音输入」，填写与所选地域匹配的百炼 API Key。按住 F2 或复习页左下角的麦克风按钮说话，松开后提交最终文字。需要先校对时，可关闭自动提交。按 Esc 可取消本次输入。录音会实时发送到千问，已发送的音频无法撤回，服务可能收费。
+
+## 学习功能
 
 复习面板支持 AI 出题、追问和知识点讲解。用户可选择学习方式和各功能提示词；AI 建议不代替 Anki 原生评分，提示后的回答应与首次独立回答区分。讲解可能在作答前揭示答案。
 

@@ -11,6 +11,25 @@ from ..ui.settings import load_locale, normalize_config, normalize_panel_layout,
 
 
 class ReviewerController:
+    _voice = None
+
+    def _remove_voice(self):
+        if self._voice is not None:
+            self._voice.dispose()
+            self._voice = None
+
+    def _sync_voice(self, state):
+        if state["status"] in ("ready", "unsupported"):
+            self._remove_voice()
+            if (state["status"] == "ready" and self.reviewer and self.config.get("voice_enabled")
+                    and self.config["enabled"]):
+                from ..ui.voice import VoiceButton
+                self._voice = VoiceButton(self)
+        if self._voice and "learning_busy" in state:
+            if state["learning_busy"]:
+                self._voice.cancel()
+            self._voice.setEnabled(not state["learning_busy"])
+
     _countdown = None
     _rating = None
     _token = None
@@ -25,6 +44,8 @@ class ReviewerController:
             button.stop()
 
     def before_rating(self, decision, reviewer, card):
+        if self._voice:
+            self._voice.cancel()
         self._cancel_rating()
         return decision
 
@@ -171,6 +192,7 @@ class ReviewerController:
         )
 
     def on_question(self, card):
+        self._remove_voice()
         self._cancel_rating()
         self._available = ()
         self.reviewer = getattr(self.mw, "reviewer", None)
@@ -183,6 +205,7 @@ class ReviewerController:
         self._start_if_ready()
 
     def on_review_end(self):
+        self._remove_voice()
         self._cancel_rating()
         self.session.end()
         self.reviewer = None
@@ -201,6 +224,7 @@ class ReviewerController:
         web = getattr(reviewer, "web", None)
         if web is None:
             return
+        self._sync_voice(state)
         display_state = {
             **state,
             "locale": self.locale(),
@@ -231,6 +255,11 @@ class ReviewerController:
     def on_js_message(self, handled, message, context):
         if not self._is_reviewer(context) or not isinstance(message, str):
             return handled
+        if self._voice and message.startswith(("ai-review:learn:", "ai-review:submit:", "ai-review:enter:",
+                                               "ai-review:voice-cancel", "ai-review:clear")):
+            self._voice.cancel()
+        if message == "ai-review:voice-cancel":
+            return (True, None)
         if message == "ai-review:stop-rating":
             self._cancel_rating()
             return (True, None)
@@ -321,6 +350,8 @@ class ReviewerController:
             self.menu_action.setText(self.locale()["settings"])
 
     def open_settings(self):
+        if self._voice:
+            self._voice.cancel()
         self._cancel_rating()
         return open_settings(self.mw, self.addon_name, self.settings_saved, self.session, self.knowledge_db_path)
 

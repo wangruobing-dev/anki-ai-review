@@ -14,16 +14,18 @@ AI Review is a desktop add-on that suggests a rating for a written answer. By de
 
 The target is Anki 26.8.1 (Python 3.13, Qt 6.11). An isolated Windows GUI flow has been verified; macOS and Linux still need real-device testing. Mobile apps are outside scope.
 
-1. Download [AI Review v1.0.1](https://github.com/wangruobing-dev/anki-ai-review/releases/download/v1.0.1/ai-review-1.0.1.ankiaddon), open the file in Anki, and restart Anki.
+1. Download [AI Review v1.1.0](https://github.com/wangruobing-dev/anki-ai-review/releases/download/v1.1.0/ai-review-1.1.0.ankiaddon), open the file in Anki, and restart Anki.
 2. Open AI Review settings from the Tools menu. Enter a Chat Completions-compatible endpoint, model and any required key, save, and test the connection. For example, DeepSeek uses `https://api.deepseek.com` and model `deepseek-flash`; the OpenAI base can be `https://api.openai.com/v1`.
 3. Optionally enable Enter to submit and reveal (Shift+Enter inserts a newline) and automatic rating in General. Both default to off. With automatic rating enabled, Enter or the review button submits on the front. A valid suggestion reveals the answer if needed. The countdown waits for the answer and native rating buttons. Click the countdown or press Esc to cancel, or rate manually. Each rating has its own delay (0–60 seconds, default 3). Zero submits immediately without a cancellation countdown. Native auto-advance disables this automation.
 4. On a supported review card, enter an answer and submit it using the button or default shortcut `Ctrl+Enter`. Review the suggestion, then choose an Anki rating. Unsupported cards remain available for normal review.
 
 The provider field is a label; the endpoint and model select the service. Supported parameters vary by service. Interface and AI reply languages are separate; `auto` follows Anki’s interface language. The settings window includes a button to restore the default grading prompt and local help on the About tab.
 
-## v1.1.0 local development
+## Voice input
 
-Version 1.1.0 is available as a local build. Use `python scripts/build.py` to generate `dist/ai-review-1.1.0.ankiaddon`. The public download above is for v1.0.1.
+Enable Voice input in settings and provide a DashScope API key for the selected region. Hold F2 or the lower-left microphone button to stream audio to Qwen. Release to submit the final transcript, or disable automatic submission to edit it first. Esc cancels the turn. Audio already sent cannot be recalled. Charges may apply.
+
+## Learning features
 
 The review panel offers AI-generated questions, follow-up questions and explanations, with separate learning modes and prompts. Use Anki’s native buttons to choose the rating. Follow-up responses and responses after a hint are recorded separately from the first independent answer. An explanation can reveal the answer before submission.
 

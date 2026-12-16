@@ -25,6 +25,12 @@ DEFAULT_CONFIG = {
     "auto_rate": False,
     "rate_delay": 3,
     "rating_delays": {},
+    "voice_enabled": False,
+    "voice_submit": True,
+    "voice_api_key": "",
+    "voice_region": "Beijing",
+    "voice_language": "zh",
+    "voice_shortcut": "F2",
     "shortcut": "Ctrl+Enter",
     "provider": "OpenAI Compatible",
     "base_url": "",
@@ -49,13 +55,16 @@ DEFAULT_CONFIG = {
 }
 
 _ENUMS = {
+    "voice_region": {"Beijing", "Singapore"},
+    "voice_language": {"zh", "en", "yue", "ja", "ko"},
+    "voice_shortcut": {"F2", "F3", "F4", "F6", "F7", "F8"},
     "language": {"auto", "zh-CN", "en-US"},
     "reply_language": {"zh-CN", "en-US"},
     "strictness": {"normal", "strict", "lenient"},
     "panel_mode": {"floating", "bottom"},
 }
-_BOOLEANS = {"enter_flip", "auto_rate", "enabled", "expanded", "show_explanation", "show_missing", "debug"}
-_STRINGS = {"shortcut", "provider", "base_url", "api_key", "model", "prompt"}
+_BOOLEANS = {"voice_enabled", "voice_submit", "enter_flip", "auto_rate", "enabled", "expanded", "show_explanation", "show_missing", "debug"}
+_STRINGS = {"voice_api_key", "shortcut", "provider", "base_url", "api_key", "model", "prompt"}
 _PANEL_LAYOUT_RANGES = {
     "x": (0, 10000), "y": (0, 10000),
     "width": (240, 2000), "height": (160, 2000),
@@ -302,6 +311,28 @@ def open_settings(mw, addon_module, on_saved=None, review_session=None, knowledg
     connection.addRow(test_button)
     connection_status = QLabel("")
     connection.addRow(connection_status)
+
+    speech = form_tab("voice_title")
+    notice = QLabel(text["voice_notice"])
+    notice.setWordWrap(True)
+    speech.addRow(notice)
+    voice_enabled = QCheckBox(text["voice_enabled"])
+    voice_submit = QCheckBox(text["voice_submit"])
+    voice_secret = QLineEdit(config["voice_api_key"])
+    voice_secret.setEchoMode(QLineEdit.EchoMode.Password)
+    voice_enabled.setChecked(config["voice_enabled"])
+    voice_submit.setChecked(config["voice_submit"])
+    speech.addRow(voice_enabled)
+    speech.addRow(text["voice_api_key"], voice_secret)
+    voice_choices = {}
+    for key in ("voice_region", "voice_language", "voice_shortcut"):
+        combo = QComboBox()
+        for option in sorted(_ENUMS[key]):
+            combo.addItem(text.get("voice_" + option, option), option)
+        combo.setCurrentIndex(combo.findData(config[key]))
+        voice_choices[key] = combo
+        speech.addRow(text[key], combo)
+    speech.addRow(voice_submit)
 
     grading = form_tab("grading")
     prompt = QPlainTextEdit(display_prompt(config["prompt"]))
@@ -630,6 +661,9 @@ def open_settings(mw, addon_module, on_saved=None, review_session=None, knowledg
             "reply_language": reply_language.currentData(), "expanded": expanded.isChecked(),
             "enter_flip": enter_flip.isChecked(), "auto_rate": auto_rate.isChecked(),
             "rating_delays": {key: box.value() for key, box in delay_controls.items()},
+            "voice_enabled": voice_enabled.isChecked(), "voice_submit": voice_submit.isChecked(),
+            "voice_api_key": voice_secret.text().strip(),
+            **{key: combo.currentData() for key, combo in voice_choices.items()},
             "shortcut": shortcut.text(), "provider": provider.text(),
             "panel_mode": panel_mode.currentData(),
             "panel_layout": {**{key: spin.value() for key, spin in panel_spins.items()},
@@ -708,6 +742,11 @@ def open_settings(mw, addon_module, on_saved=None, review_session=None, knowledg
         auto_rate.setChecked(defaults["auto_rate"])
         for box in delay_controls.values():
             box.setValue(defaults["rate_delay"])
+        voice_enabled.setChecked(False)
+        voice_submit.setChecked(True)
+        voice_secret.clear()
+        for key, combo in voice_choices.items():
+            combo.setCurrentIndex(combo.findData(defaults[key]))
         shortcut.setText(defaults["shortcut"])
         panel_mode.setCurrentIndex(max(0, panel_mode.findData(defaults["panel_mode"])))
         for key, spin in panel_spins.items():
